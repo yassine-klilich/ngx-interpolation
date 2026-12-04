@@ -36,6 +36,7 @@ import {
 
 export class NgxInterpolationVisitor implements AstVisitor {
   private _isSafeAccess: boolean = true;
+  private _receiverContext: any;
 
   // Interpolation
   visitInterpolation(ast: Interpolation, context: any) {
@@ -45,6 +46,14 @@ export class NgxInterpolationVisitor implements AstVisitor {
   // PropertyRead
   visitPropertyRead(ast: PropertyRead, context: any) {
     let _context: any = this.visit(ast.receiver, context);
+
+    // A missing root property (implicit receiver without a context) is treated
+    // as an absent value instead of crashing on `null[ast.name]`.
+    if (_context == null && ast.receiver instanceof ImplicitReceiver) {
+      return undefined;
+    }
+
+    this._receiverContext = _context;
 
     return this._isSafeAccess ? _context[ast.name] : null;
   }
@@ -57,13 +66,26 @@ export class NgxInterpolationVisitor implements AstVisitor {
       return null;
     }
 
+    this._receiverContext = _context;
+
     return _context[ast.name];
   }
 
   // Binary
   visitBinary(ast: Binary, context: any) {
-    let leftValue: any = this.visit(ast.left, context);
-    let rightValue: any = this.visit(ast.right, context);
+    const leftValue: any = this.visit(ast.left, context);
+
+    // Evaluate the right side lazily so `&&` and `||` keep their
+    // short-circuit behavior.
+    if (ast.operation === '&&') {
+      return leftValue && this.visit(ast.right, context);
+    }
+
+    if (ast.operation === '||') {
+      return leftValue || this.visit(ast.right, context);
+    }
+
+    const rightValue: any = this.visit(ast.right, context);
     let result: any;
 
     switch (ast.operation) {
@@ -81,12 +103,6 @@ export class NgxInterpolationVisitor implements AstVisitor {
         break;
       case '%':
         result = leftValue % rightValue;
-        break;
-      case '&&':
-        result = leftValue && rightValue;
-        break;
-      case '||':
-        result = leftValue || rightValue;
         break;
       case '==':
         result = leftValue == rightValue;
@@ -139,6 +155,8 @@ export class NgxInterpolationVisitor implements AstVisitor {
   visitKeyedRead(ast: KeyedRead, context: any) {
     let obj: any = this.visit(ast.receiver, context);
     let key: any = this.visit(ast.key, context);
+
+    this._receiverContext = obj;
 
     return obj[key];
   }
@@ -200,7 +218,7 @@ export class NgxInterpolationVisitor implements AstVisitor {
       throw new TypeError(`_ctx.${receiverName} is not a function`);
     }
 
-    return _context.apply(context, args);
+    return _context.apply(this.#callReceiver(ast.receiver, context), args);
   }
 
   // SafeCall
@@ -215,16 +233,24 @@ export class NgxInterpolationVisitor implements AstVisitor {
       return null;
     }
     if (typeof _context !== 'function') {
-      throw new TypeError(`_ctx.${_context} is not a function`);
+      const receiverName =
+        ast.receiver instanceof PropertyRead ||
+        ast.receiver instanceof SafePropertyRead
+          ? ast.receiver.name
+          : 'expression';
+
+      throw new TypeError(`_ctx.${receiverName} is not a function`);
     }
 
-    return _context.apply(context, args);
+    return _context.apply(this.#callReceiver(ast.receiver, context), args);
   }
 
   // SafeKeyedRead
   visitSafeKeyedRead(ast: SafeKeyedRead, context: any) {
     let obj: any = this.visit(ast.receiver, context);
     let key: any = this.visit(ast.key, context);
+
+    this._receiverContext = obj;
 
     if (obj == null || obj[key] == null) {
       this._isSafeAccess = false;
@@ -243,6 +269,21 @@ export class NgxInterpolationVisitor implements AstVisitor {
   // visit
   visit(ast: AST, context?: any) {
     return ast.visit(this, context);
+  }
+
+  // Resolve the `this` value for a method call: the object that owns the
+  // method, falling back to the interpolation context for other receivers.
+  #callReceiver(receiver: AST, context: any): any {
+    if (
+      receiver instanceof PropertyRead ||
+      receiver instanceof SafePropertyRead ||
+      receiver instanceof KeyedRead ||
+      receiver instanceof SafeKeyedRead
+    ) {
+      return this._receiverContext;
+    }
+
+    return context;
   }
 
   // typeof expression

@@ -695,4 +695,445 @@ describe('NgxInterpolation', () => {
 		expect(thrown.length).toBeGreaterThan(0);
 		expect(thrown[0].msg).toContain('Blank expressions are not allowed');
 	});
+
+  describe('literal primitives', () => {
+    it('should render numeric literals', () => {
+      expect(service.interpolate('{{0}}')).toBe('0');
+      expect(service.interpolate('{{3.14}}')).toBe('3.14');
+    });
+
+    it('should render null and undefined literals as empty strings', () => {
+      expect(service.interpolate('{{null}}')).toBe('');
+      expect(service.interpolate('{{undefined}}')).toBe('');
+    });
+
+    it('should render empty string literals as empty strings', () => {
+      expect(service.interpolate("{{''}}")).toBe('');
+      expect(service.interpolate('{{""}}')).toBe('');
+    });
+
+    it('should interpolate literals without a context', () => {
+      expect(service.interpolate("{{'Hello'}}")).toBe('Hello');
+      expect(service.interpolate('{{42}}')).toBe('42');
+    });
+  });
+
+  describe('literal arrays and maps', () => {
+    it('should render an empty literal array as an empty string', () => {
+      expect(service.interpolate('{{[]}}')).toBe('');
+    });
+
+    it('should evaluate expressions inside a literal array', () => {
+      expect(service.interpolate('{{[1 + 1, name]}}', { name: 'John' })).toBe(
+        '2,John'
+      );
+    });
+
+    it('should read properties of a literal array', () => {
+      expect(service.interpolate('{{[1, 2, 3].length}}')).toBe('3');
+    });
+
+    it('should render an empty literal map as an object', () => {
+      expect(service.interpolate('{{({})}}')).toBe('[object Object]');
+    });
+
+    it('should evaluate expressions inside a literal map', () => {
+      expect(service.interpolate('{{({sum: 1 + 1}).sum}}')).toBe('2');
+    });
+
+    it('should read a literal map with a computed key', () => {
+      expect(service.interpolate('{{({a: 1})[key]}}', { key: 'a' })).toBe('1');
+    });
+  });
+
+  describe('property reads', () => {
+    it('should resolve a nested property path', () => {
+      expect(
+        service.interpolate('{{user.address.city}}', {
+          user: { address: { city: 'Paris' } },
+        })
+      ).toBe('Paris');
+    });
+
+    it('should render a missing nested property as empty', () => {
+      expect(service.interpolate('{{user.missing}}', { user: {} })).toBe('');
+    });
+
+    it('should throw when reading a property from null', () => {
+      expect(() => service.interpolate('{{user.name}}', { user: null }))
+        .toThrowError(
+          "Cannot read properties of null (reading 'name')"
+        );
+    });
+
+    it('should render a missing root property as empty without a context', () => {
+      expect(service.interpolate('{{missing}}')).toBe('');
+      expect(service.interpolate('{{missing}}', null)).toBe('');
+    });
+
+    it('should evaluate typeof a missing root property without a context', () => {
+      expect(service.interpolate('{{typeof missing}}')).toBe('undefined');
+    });
+
+    it('should read a keyed property on this', () => {
+      expect(
+        service.interpolate("{{this['firstName']}}", { firstName: 'John' })
+      ).toBe('John');
+    });
+  });
+
+  describe('safe property reads', () => {
+    it('should render a safe property read on null as empty', () => {
+      expect(service.interpolate('{{user?.name}}', { user: null })).toBe('');
+    });
+
+    it('should preserve falsy values from safe property reads', () => {
+      expect(service.interpolate('{{user?.age}}', { user: { age: 0 } })).toBe(
+        '0'
+      );
+      expect(
+        service.interpolate('{{user?.active}}', { user: { active: false } })
+      ).toBe('false');
+      expect(
+        service.interpolate('{{user?.nickname}}', { user: { nickname: '' } })
+      ).toBe('');
+    });
+  });
+
+  describe('keyed reads', () => {
+    it('should read nested keys from an object', () => {
+      expect(
+        service.interpolate("{{obj['a']['b']}}", { obj: { a: { b: 'deep' } } })
+      ).toBe('deep');
+    });
+
+    it('should render a missing key as empty', () => {
+      expect(service.interpolate("{{obj['missing']}}", { obj: {} })).toBe('');
+    });
+
+    it('should throw when keyed-reading from null', () => {
+      expect(() => service.interpolate("{{obj['a']}}", { obj: null }))
+        .toThrowError(
+          "Cannot read properties of null (reading 'a')"
+        );
+    });
+
+    it('should evaluate a computed key expression', () => {
+      expect(
+        service.interpolate("{{obj[key + 'Name']}}", {
+          obj: { firstName: 'John' },
+          key: 'first',
+        })
+      ).toBe('John');
+    });
+  });
+
+  describe('safe keyed reads', () => {
+    it('should render a safe keyed read on null as empty', () => {
+      expect(service.interpolate("{{obj?.['name']}}", { obj: null })).toBe('');
+    });
+
+    it('should preserve falsy values in safe keyed reads', () => {
+      expect(service.interpolate("{{obj?.['zero']}}", { obj: { zero: 0 } })).toBe(
+        '0'
+      );
+      expect(
+        service.interpolate("{{obj?.['flag']}}", { obj: { flag: false } })
+      ).toBe('false');
+      expect(
+        service.interpolate("{{obj?.['empty']}}", { obj: { empty: '' } })
+      ).toBe('');
+    });
+
+    it('should evaluate a dynamic safe key', () => {
+      expect(
+        service.interpolate('{{obj?.[key]}}', {
+          obj: { name: 'John' },
+          key: 'name',
+        })
+      ).toBe('John');
+    });
+  });
+
+  describe('calls', () => {
+    it('should evaluate call arguments', () => {
+      const functions = {
+        format: (number: number, name: string) => `${number}-${name}`,
+      };
+
+      expect(
+        service.interpolate('{{format(1 + 1, name)}}', {
+          ...functions,
+          name: 'John',
+        })
+      ).toBe('2-John');
+    });
+
+    it('should render a call that returns undefined as empty', () => {
+      expect(
+        service.interpolate('{{returnsUndefined()}}', {
+          returnsUndefined: () => undefined,
+        })
+      ).toBe('');
+    });
+
+    it('should throw a clear error when calling a non-function property', () => {
+      expect(() => service.interpolate('{{obj.value()}}', { obj: { value: 42 } }))
+        .toThrowError('_ctx.value is not a function');
+    });
+
+    it('should throw when calling a missing root function', () => {
+      expect(() => service.interpolate('{{missing()}}', {}))
+        .toThrowError('_ctx.missing is not a function');
+    });
+
+    it('should call a function read through a keyed read', () => {
+      expect(
+        service.interpolate("{{obj['fn']()}}", { obj: { fn: () => 'called' } })
+      ).toBe('called');
+    });
+
+    it('should bind this to the object owning the method', () => {
+      const context = {
+        person: {
+          firstName: 'John',
+          lastName: 'Doe',
+          getFullName() {
+            return `${this.firstName} ${this.lastName}`;
+          },
+        },
+      };
+
+      expect(service.interpolate('{{person.getFullName()}}', context)).toBe(
+        'John Doe'
+      );
+    });
+
+    it('should evaluate array and map arguments', () => {
+      const context = {
+        count: (items: any[]) => items.length,
+        pick: (value: any) => value.a,
+      };
+
+      expect(service.interpolate('{{count([1, 2, 3])}}', context)).toBe('3');
+      expect(service.interpolate('{{pick({a: 7})}}', context)).toBe('7');
+    });
+  });
+
+  describe('safe calls', () => {
+    it('should render a safe method call on null as empty', () => {
+      expect(service.interpolate('{{user?.getName()}}', { user: null })).toBe(
+        ''
+      );
+    });
+
+    it('should evaluate arguments of a safe call', () => {
+      const context = {
+        user: {
+          name: 'John',
+          greet(prefix: string) {
+            return `${prefix} ${this.name}`;
+          },
+        },
+      };
+
+      expect(service.interpolate("{{user?.greet('Hi')}}", context)).toBe(
+        'Hi John'
+      );
+    });
+
+    it('should chain a safe call with a safe property read', () => {
+      expect(
+        service.interpolate('{{user?.getName()?.length}}', {
+          user: { getName: () => 'John' },
+        })
+      ).toBe('4');
+    });
+
+    it('should render a safe call on an optional missing method as empty', () => {
+      expect(service.interpolate('{{obj.method?.()}}', { obj: {} })).toBe('');
+    });
+
+    it('should throw a clear error when a safe call targets a non-function', () => {
+      expect(() =>
+        service.interpolate('{{obj.value?.()}}', { obj: { value: 42 } })
+      ).toThrowError('_ctx.value is not a function');
+    });
+  });
+
+  describe('binary expressions', () => {
+    it('should short-circuit && and ||', () => {
+      let calls = 0;
+      const fn = () => {
+        calls++;
+        return 'right';
+      };
+
+      expect(service.interpolate('{{false && fn()}}', { fn })).toBe('false');
+      expect(service.interpolate('{{true || fn()}}', { fn })).toBe('true');
+      expect(calls).toBe(0);
+
+      expect(service.interpolate('{{true && fn()}}', { fn })).toBe('right');
+      expect(service.interpolate('{{false || fn()}}', { fn })).toBe('right');
+      expect(calls).toBe(2);
+    });
+
+    it('should compare null and undefined', () => {
+      expect(service.interpolate('{{null == undefined}}')).toBe('true');
+      expect(service.interpolate('{{null === undefined}}')).toBe('false');
+    });
+  });
+
+  describe('conditional expressions', () => {
+    it('should evaluate only the selected branch', () => {
+      let calls = 0;
+      const fn = () => {
+        calls++;
+        return 'called';
+      };
+
+      expect(
+        service.interpolate("{{condition ? fn() : 'other'}}", {
+          condition: true,
+          fn,
+        })
+      ).toBe('called');
+      expect(calls).toBe(1);
+
+      expect(
+        service.interpolate("{{condition ? fn() : 'other'}}", {
+          condition: false,
+          fn,
+        })
+      ).toBe('other');
+      expect(calls).toBe(1);
+    });
+
+    it('should use truthiness for non-boolean conditions', () => {
+      expect(
+        service.interpolate("{{value ? 'yes' : 'no'}}", { value: 'x' })
+      ).toBe('yes');
+      expect(
+        service.interpolate("{{value ? 'yes' : 'no'}}", { value: 0 })
+      ).toBe('no');
+      expect(
+        service.interpolate("{{value ? 'yes' : 'no'}}", { value: '' })
+      ).toBe('no');
+    });
+
+    it('should evaluate nested conditionals', () => {
+      expect(
+        service.interpolate("{{a ? (b ? 'both' : 'a') : 'none'}}", {
+          a: true,
+          b: false,
+        })
+      ).toBe('a');
+    });
+  });
+
+  describe('prefix not', () => {
+    it('should negate falsy values', () => {
+      expect(service.interpolate('{{!""}}')).toBe('true');
+      expect(service.interpolate('{{!0}}')).toBe('true');
+      expect(service.interpolate('{{!name}}', { name: 'John' })).toBe('false');
+    });
+  });
+
+  describe('unary expressions', () => {
+    it('should coerce values with unary plus and minus', () => {
+      expect(service.interpolate('{{-"5"}}')).toBe('-5');
+      expect(service.interpolate('{{+"5"}}')).toBe('5');
+    });
+  });
+
+  describe('typeof expressions', () => {
+    it('should evaluate typeof primitive and call expressions', () => {
+      expect(service.interpolate('{{typeof 1}}')).toBe('number');
+      expect(service.interpolate('{{typeof true}}')).toBe('boolean');
+      expect(service.interpolate('{{typeof fn()}}', { fn: () => 'x' })).toBe(
+        'string'
+      );
+    });
+  });
+
+  describe('void expressions', () => {
+    it('should evaluate the voided expression for side effects', () => {
+      let calls = 0;
+      const fn = () => {
+        calls++;
+        return 'ignored';
+      };
+
+      expect(service.interpolate('{{void fn()}}', { fn })).toBe('');
+      expect(calls).toBe(1);
+    });
+  });
+
+  describe('parenthesized expressions', () => {
+    it('should evaluate a parenthesized property read', () => {
+      expect(service.interpolate('{{(name)}}', { name: 'John' })).toBe('John');
+      expect(
+        service.interpolate('{{(user?.name)}}', { user: { name: 'John' } })
+      ).toBe('John');
+    });
+  });
+
+  describe('non-null assertions', () => {
+    it('should pass falsy values through a non-null assertion', () => {
+      expect(service.interpolate('{{prop!}}', { prop: 0 })).toBe('0');
+      expect(service.interpolate('{{prop!}}', { prop: false })).toBe('false');
+      expect(service.interpolate('{{prop!}}', { prop: '' })).toBe('');
+    });
+
+    it('should support non-null assertions on keyed reads and expressions', () => {
+      expect(service.interpolate('{{arr![0]}}', { arr: ['x'] })).toBe('x');
+      expect(service.interpolate('{{(1 + 2)!}}')).toBe('3');
+    });
+  });
+
+  describe('pipes', () => {
+    it('should include the pipe name when rejecting a pipe with arguments', () => {
+      expect(() => service.interpolate('{{value | slice:0:2}}', { value: 'John' }))
+        .toThrowError("Pipe 'slice' is not supported by ngx-interpolation.");
+    });
+  });
+
+  describe('template literals', () => {
+    it('should reject interpolation inside a template literal', () => {
+      expect(() =>
+        service.interpolate('{{ `Hi ${name}` }}', { name: 'John' })
+      ).toThrowError('Template literals are not supported.');
+    });
+
+    it('should reject tagged template literals', () => {
+      expect(() => service.interpolate('{{ tag`Hi` }}')).toThrowError(
+        'Tagged template literals are not supported.'
+      );
+    });
+  });
+
+  describe('interpolation delimiters', () => {
+    it('should interpolate adjacent expressions', () => {
+      expect(service.interpolate('{{a}}{{b}}', { a: 'A', b: 'B' })).toBe('AB');
+    });
+
+    it('should interpolate multiple expressions with custom delimiters', () => {
+      expect(
+        service.interpolate('%a% and %b%', { a: 'A', b: 'B' }, {
+          start: '%',
+          end: '%',
+        })
+      ).toBe('A and B');
+    });
+
+    it('should leave an unclosed interpolation untouched', () => {
+      expect(service.interpolate('Hello {{name', { name: 'John' })).toBe(
+        'Hello {{name'
+      );
+    });
+
+    it('should ignore whitespace inside the delimiters', () => {
+      expect(service.interpolate('{{ 100 }}')).toBe('100');
+    });
+  });
 });
