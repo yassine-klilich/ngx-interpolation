@@ -1,37 +1,35 @@
 import {
-  AstVisitor,
   AST,
-
-  // Discovered
   ASTWithSource,
-  Interpolation,
-  PropertyRead,
+  AstVisitor,
+  ArrowFunction,
   Binary,
-  LiteralPrimitive,
-  LiteralArray,
+  BindingPipe,
+  Call,
+  Chain,
   Conditional,
   ImplicitReceiver,
+  Interpolation,
   KeyedRead,
+  LiteralArray,
   LiteralMap,
-  SafePropertyRead,
-  Call,
+  LiteralPrimitive,
+  NonNullAssert,
+  ParenthesizedExpression,
+  PrefixNot,
+  PropertyRead,
+  RegularExpressionLiteral,
   SafeCall,
   SafeKeyedRead,
-  PrefixNot,
-  NonNullAssert,
-
-  ParenthesizedExpression,
-
-  // Undiscovered
-  Chain,
-  ThisReceiver,
-  Unary,
-  BindingPipe,
-  TypeofExpression,
-  VoidExpression,
+  SafePropertyRead,
+  SpreadElement,
+  TaggedTemplateLiteral,
   TemplateLiteral,
   TemplateLiteralElement,
-  TaggedTemplateLiteral,
+  ThisReceiver,
+  TypeofExpression,
+  Unary,
+  VoidExpression,
 } from '@angular/compiler';
 
 export class NgxInterpolationVisitor implements AstVisitor {
@@ -85,6 +83,10 @@ export class NgxInterpolationVisitor implements AstVisitor {
       return leftValue || this.visit(ast.right, context);
     }
 
+    if (ast.operation === '??') {
+      return leftValue ?? this.visit(ast.right, context);
+    }
+
     const rightValue: any = this.visit(ast.right, context);
     let result: any;
 
@@ -103,6 +105,15 @@ export class NgxInterpolationVisitor implements AstVisitor {
         break;
       case '%':
         result = leftValue % rightValue;
+        break;
+      case '**':
+        result = leftValue ** rightValue;
+        break;
+      case 'in':
+        result = leftValue in rightValue;
+        break;
+      case 'instanceof':
+        result = leftValue instanceof rightValue;
         break;
       case '==':
         result = leftValue == rightValue;
@@ -154,8 +165,13 @@ export class NgxInterpolationVisitor implements AstVisitor {
   // KeyedRead
   visitKeyedRead(ast: KeyedRead, context: any) {
     let obj: any = this.visit(ast.receiver, context);
+
+    this._receiverContext = obj;
+
     let key: any = this.visit(ast.key, context);
 
+    // Evaluating the key can contain calls that change the receiver context;
+    // restore it so a following call still binds to the keyed object.
     this._receiverContext = obj;
 
     return obj[key];
@@ -163,17 +179,31 @@ export class NgxInterpolationVisitor implements AstVisitor {
 
   // LiteralArray
   visitLiteralArray(ast: LiteralArray, context: any) {
-    return ast.expressions.map((expression: AST) =>
-      this.visit(expression, context)
-    );
+    const result: Array<any> = [];
+
+    for (const expression of ast.expressions) {
+      if (expression instanceof SpreadElement) {
+        result.push(...this.visit(expression.expression, context));
+      } else {
+        result.push(this.visit(expression, context));
+      }
+    }
+
+    return result;
   }
 
   // LiteralMap
   visitLiteralMap(ast: LiteralMap, context: any) {
     let obj: any = {};
-    ast.values.forEach((value: AST, index: number) => {
-      const key = ast.keys[index].key;
-      obj[key] = this.visit(value, context);
+
+    ast.keys.forEach((key, index) => {
+      const value = this.visit(ast.values[index], context);
+
+      if (key.kind === 'spread') {
+        Object.assign(obj, value);
+      } else {
+        obj[key.key] = value;
+      }
     });
 
     return obj;
@@ -186,10 +216,8 @@ export class NgxInterpolationVisitor implements AstVisitor {
 
   // Call
   visitCall(ast: Call, context: any) {
-    const args: Array<any> = ast.args.map((arg: AST) =>
-      this.visit(arg, context)
-    );
     let _context: any = this.visit(ast.receiver, context);
+    const receiverContext = this.#callReceiver(ast.receiver, context);
 
     if (!this._isSafeAccess) {
       return null;
@@ -208,6 +236,13 @@ export class NgxInterpolationVisitor implements AstVisitor {
       return null;
     }
 
+    // Arguments are evaluated after the receiver, and after the optional-chain
+    // shortcut above. Isolate their safe-navigation state so a safe miss inside
+    // an argument does not cancel the outer call.
+    const safeAccess = this._isSafeAccess;
+    const args: Array<any> = this.#callArguments(ast.args, context);
+    this._isSafeAccess = safeAccess;
+
     if (typeof _context !== 'function') {
       const receiverName =
         ast.receiver instanceof PropertyRead ||
@@ -218,20 +253,27 @@ export class NgxInterpolationVisitor implements AstVisitor {
       throw new TypeError(`_ctx.${receiverName} is not a function`);
     }
 
-    return _context.apply(this.#callReceiver(ast.receiver, context), args);
+    return _context.apply(receiverContext, args);
   }
 
   // SafeCall
   visitSafeCall(ast: SafeCall, context: any) {
-    const args: Array<any> = ast.args.map((arg: AST) =>
-      this.visit(arg, context)
-    );
     let _context: any = this.visit(ast.receiver, context);
+    const receiverContext = this.#callReceiver(ast.receiver, context);
+
+    if (!this._isSafeAccess) {
+      return null;
+    }
 
     if (_context == null || _context == undefined) {
       this._isSafeAccess = false;
       return null;
     }
+
+    const safeAccess = this._isSafeAccess;
+    const args: Array<any> = this.#callArguments(ast.args, context);
+    this._isSafeAccess = safeAccess;
+
     if (typeof _context !== 'function') {
       const receiverName =
         ast.receiver instanceof PropertyRead ||
@@ -242,22 +284,35 @@ export class NgxInterpolationVisitor implements AstVisitor {
       throw new TypeError(`_ctx.${receiverName} is not a function`);
     }
 
-    return _context.apply(this.#callReceiver(ast.receiver, context), args);
+    return _context.apply(receiverContext, args);
   }
 
   // SafeKeyedRead
   visitSafeKeyedRead(ast: SafeKeyedRead, context: any) {
     let obj: any = this.visit(ast.receiver, context);
-    let key: any = this.visit(ast.key, context);
 
-    this._receiverContext = obj;
-
-    if (obj == null || obj[key] == null) {
+    if (obj == null) {
       this._isSafeAccess = false;
       return null;
     }
 
-    return this._isSafeAccess ? obj[key] : null;
+    this._receiverContext = obj;
+
+    // Skip the key entirely when the receiver short-circuits, matching `?.`
+    // semantics. Also restore the receiver context after evaluating the key.
+    const safeAccess = this._isSafeAccess;
+    let key: any = this.visit(ast.key, context);
+    this._isSafeAccess = safeAccess;
+    this._receiverContext = obj;
+
+    const value = obj[key];
+
+    if (value == null) {
+      this._isSafeAccess = false;
+      return null;
+    }
+
+    return value;
   }
 
   // PrefixNot
@@ -284,6 +339,21 @@ export class NgxInterpolationVisitor implements AstVisitor {
     }
 
     return context;
+  }
+
+  // Evaluate call arguments, expanding any spread arguments.
+  #callArguments(args: Array<AST>, context: any): Array<any> {
+    const values: Array<any> = [];
+
+    for (const arg of args) {
+      if (arg instanceof SpreadElement) {
+        values.push(...this.visit(arg.expression, context));
+      } else {
+        values.push(this.visit(arg, context));
+      }
+    }
+
+    return values;
   }
 
   // typeof expression
@@ -363,6 +433,39 @@ export class NgxInterpolationVisitor implements AstVisitor {
     context: any
   ): never {
     throw new Error('Tagged template literals are not supported.');
+  }
+
+  // Arrow function. The returned function evaluates the arrow body against a
+  // child context containing the call arguments, while still resolving any
+  // other identifier from the surrounding interpolation context.
+  visitArrowFunction(ast: ArrowFunction, context: any) {
+    const visitor = this;
+
+    return (...args: Array<any>) => {
+      const childContext: any = Object.create(
+        context == null ? null : Object(context)
+      );
+
+      ast.parameters.forEach((parameter, index) => {
+        childContext[parameter.name] = args[index];
+      });
+
+      // The function may be invoked after the interpolation that created it
+      // has finished, so make sure no safe-navigation state leaks in.
+      visitor._isSafeAccess = true;
+
+      return visitor.visit(ast.body, childContext);
+    };
+  }
+
+  // Regular expression literal
+  visitRegularExpressionLiteral(ast: RegularExpressionLiteral) {
+    return new RegExp(ast.body, ast.flags ?? undefined);
+  }
+
+  // Spread element (arrays, maps and call arguments expand it themselves).
+  visitSpreadElement(ast: SpreadElement, context: any) {
+    return this.visit(ast.expression, context);
   }
 
   visitThisReceiver(ast: ThisReceiver, context: any) {

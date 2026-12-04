@@ -1,6 +1,6 @@
 # Ngx-Interpolation
 
-[![Generic badge](https://img.shields.io/badge/npm%20package-v4.0.0-3FB911.svg)](https://www.npmjs.com/package/ngx-interpolation)
+[![Generic badge](https://img.shields.io/badge/npm%20package-v5.0.0-3FB911.svg)](https://www.npmjs.com/package/ngx-interpolation)
 
 Ngx-Interpolation is an Angular lightweight library to interpret string interpolation expressions.
 
@@ -33,6 +33,9 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
     - [Void](#void)
     - [Parenthesized](#parenthesized)
     - [This](#this)
+    - [Spread](#spread)
+    - [Arrow Function](#arrowfunction)
+    - [Regular Expression](#regularexpression)
   - [Custom encapsulation delimiters](#delimiters)
 
 # [Angular versions](#versions)
@@ -46,7 +49,8 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
 | [v2.0.7](https://www.npmjs.com/package/ngx-interpolation/v/2.0.7) | v17.x           |
 | [v2.0.9](https://www.npmjs.com/package/ngx-interpolation/v/2.0.9) | v18.x           |
 | [v3.0.1](https://www.npmjs.com/package/ngx-interpolation/v/3.0.1) | v19.x           |
-| v4.0.0                                                            | v20.x           |
+| [v4.0.0](https://www.npmjs.com/package/ngx-interpolation/v/4.0.0) | v20.x           |
+| v5.0.0                                                            | v21.2.x+        |
 
 # [Supported Interpolation Expressions](#support)
 
@@ -55,7 +59,7 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
 | Literal Primitive         | `string`, `number` or `boolean` values |
 | Literal Array             | `[1, 'Hello', ['bye'], true]`          |
 | Literal Map               | `({key: 'value'})`                     |
-| Binary                    | `1 + 1 \* 2`                           |
+| Binary                    | `1 + 1 * 2`                            |
 | Conditional               | `(expression) ? true : false`          |
 | Prefix Not                | The exclamation logic mark: `!`        |
 | Property Read             | `prop`                                 |
@@ -70,17 +74,26 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
 | Void                      | `void expression`                      |
 | Parenthesized             | `(expression)`                         |
 | This                      | `this.prop`                            |
+| Spread                    | `[...items]` or `({...object})`        |
+| Arrow Function            | `(value) => value * 2`                 |
+| Regular Expression        | `/ab+/gi`                              |
 
 > Pipes are not supported. Expressions such as `{{ value | uppercase }}` throw a `Pipe 'uppercase' is not supported by ngx-interpolation.` error. Format the value before passing it in the context.
 
 > Template literals and tagged template literals are not supported.
+
+> Arrow functions, spread elements and regular expression literals require Angular 21.2 or newer.
 
 # [Behavior notes](#behavior-notes)
 
 - Missing properties and safe-navigation misses render an empty string.
 - A missing root property also renders an empty string when no context is supplied.
 - `&&` and `||` short-circuit, so the right side is not evaluated when the result is already known.
+- `??` short-circuits as well and only falls back for `null` and `undefined`.
+- Optional chaining short-circuits before evaluating call arguments and keyed expressions.
 - When a method is called, `this` is bound to the object that owns the method.
+- Arrow functions capture the surrounding interpolation context, so outer properties remain available in the body.
+- Spread elements expand arrays, objects and call arguments.
 - Pipes and template literals are unsupported (see the notes above).
 
 # [Installation](#installation)
@@ -143,12 +156,12 @@ interpolation.interpolate("{{({key: 100}).key}}"); // => 100
 
 - ### [Binary](#binary)
 
-Binary expressions support the JavaScript arithmetic (`+`, `-`, `*`, `/`, `%`), comparison (`==`, `!=`, `===`, `!==`, `<`, `>`, `<=`, `>=`) and logical (`&&`, `||`) operators.
+Binary expressions support the JavaScript arithmetic (`+`, `-`, `*`, `/`, `%`, `**`), comparison (`==`, `!=`, `===`, `!==`, `<`, `>`, `<=`, `>=`, `in`, `instanceof`), logical (`&&`, `||`) and nullish coalescing (`??`) operators.
 
 The following are not supported:
 
 - Assignments (=, +=, -=, ...)
-- Operators such as new, instanceof, etc.
+- Operators such as new
 - Chaining expressions with ; or ,
 - The increment and decrement operators ++ and --
 - Some of the ES2015+ operators
@@ -161,6 +174,8 @@ let interpolation: NgxInterpolation = new NgxInterpolation();
 interpolation.interpolate("{{1 + 2 * 3}}"); // => 7
 interpolation.interpolate("{{(1 + 2) * 3}}"); // => 9
 interpolation.interpolate("{{3 + 4 + '5'}}"); // => 75
+interpolation.interpolate("{{2 ** 3 ** 2}}"); // => 512
+interpolation.interpolate("{{null ?? 'fallback'}}"); // => fallback
 ```
 
 - ### [Conditional](#conditional)
@@ -418,9 +433,51 @@ const context: any = {
 interpolation.interpolate('{{this.firstName}}', context); // => John
 ```
 
+- ### [Spread](#spread)
+
+Spread elements expand arrays, object literals and call arguments.
+
+```typescript
+const interpolation: NgxInterpolation = new NgxInterpolation();
+const context: any = {
+  first: [1, 2],
+  second: [3, 4],
+  base: { a: 1 },
+  sum: (...values: number[]) => values.reduce((total, value) => total + value, 0),
+};
+
+interpolation.interpolate('{{[...first, ...second]}}', context); // => 1,2,3,4
+interpolation.interpolate('{{({...base, b: 2}).b}}', context); // => 2
+interpolation.interpolate('{{sum(...first)}}', context); // => 3
+```
+
+- ### [Arrow Function](#arrowfunction)
+
+Arrow functions can be used directly in an expression and can access the surrounding context.
+
+```typescript
+const interpolation: NgxInterpolation = new NgxInterpolation();
+
+interpolation.interpolate('{{(x => x * 2)(21)}}'); // => 42
+interpolation.interpolate('{{items.map(item => item * 2).join(",")}}', {
+  items: [1, 2, 3],
+}); // => 2,4,6
+```
+
+- ### [Regular Expression](#regularexpression)
+
+Regular expression literals are evaluated as native `RegExp` objects.
+
+```typescript
+const interpolation: NgxInterpolation = new NgxInterpolation();
+
+interpolation.interpolate('{{/ab+/i.test("ABBB")}}'); // => true
+interpolation.interpolate('{{/ab+/gi}}'); // => /ab+/gi
+```
+
 ## [Custom encapsulation delimiters](#delimiters)
 
-There is an optional parametter in the interpolate() method to set your prefered encapsulation delimiters.
+There is an optional parameter in the interpolate() method to set your preferred encapsulation delimiters. The `NgxInterpolationConfig` type is exported for typing the configuration.
 
 Examples :
 

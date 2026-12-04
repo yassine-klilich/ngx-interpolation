@@ -2,7 +2,6 @@ import { TestBed } from '@angular/core/testing';
 import {
   AbsoluteSourceSpan,
   Chain,
-  DEFAULT_INTERPOLATION_CONFIG,
   Lexer,
   LiteralPrimitive,
   ParseLocation,
@@ -639,8 +638,7 @@ describe('NgxInterpolation', () => {
 			source,
 			span,
 			0,
-			null,
-			DEFAULT_INTERPOLATION_CONFIG
+			null
 		);
 
 		const visitor = new NgxInterpolationVisitor();
@@ -744,6 +742,57 @@ describe('NgxInterpolation', () => {
     it('should read a literal map with a computed key', () => {
       expect(service.interpolate('{{({a: 1})[key]}}', { key: 'a' })).toBe('1');
     });
+
+    it('should spread arrays and strings into a literal array', () => {
+      expect(
+        service.interpolate('{{[...first, ...second]}}', {
+          first: [1, 2],
+          second: [3, 4],
+        })
+      ).toBe('1,2,3,4');
+
+      expect(service.interpolate("{{['a', ...'bc']}}")).toBe('a,b,c');
+    });
+
+    it('should spread objects into a literal map', () => {
+      expect(
+        service.interpolate('{{({...base, b: 2}).a}}', { base: { a: 1 } })
+      ).toBe('1');
+
+      expect(
+        service.interpolate('{{({...base, ...override}).a}}', {
+          base: { a: 1, b: 2 },
+          override: { a: 9 },
+        })
+      ).toBe('9');
+    });
+
+    it('should expand any iterable and preserve spread order', () => {
+      expect(
+        service.interpolate('{{[...first, 2.5, ...second]}}', {
+          first: [1],
+          second: [3],
+        })
+      ).toBe('1,2.5,3');
+
+      expect(
+        service.interpolate('{{[...values]}}', {
+          values: new Set([1, 2, 3]),
+        })
+      ).toBe('1,2,3');
+    });
+
+    it('should ignore nullish object spreads but reject non-iterable array spreads', () => {
+      expect(
+        service.interpolate('{{({...nil, ...missing, a: 1}).a}}', {
+          nil: null,
+          missing: undefined,
+        })
+      ).toBe('1');
+
+      expect(() => service.interpolate('{{[...value]}}', { value: 1 }))
+        .toThrowError(TypeError);
+    });
   });
 
   describe('property reads', () => {
@@ -780,6 +829,56 @@ describe('NgxInterpolation', () => {
         service.interpolate("{{this['firstName']}}", { firstName: 'John' })
       ).toBe('John');
     });
+
+    it('should resolve inherited properties and prototype methods', () => {
+      const prototype = { inherited: 'from prototype' };
+      const context: any = Object.create(prototype);
+
+      expect(service.interpolate('{{inherited}}', context)).toBe(
+        'from prototype'
+      );
+
+      class Person {
+        constructor(public name: string) {}
+
+        greet() {
+          return `Hi ${this.name}`;
+        }
+      }
+
+      const person = new Person('John');
+
+      expect(service.interpolate('{{person.greet()}}', { person })).toBe(
+        'Hi John'
+      );
+    });
+
+    it('should invoke getters with the context as this and exactly once', () => {
+      let calls = 0;
+      const context = {
+        firstName: 'John',
+        get fullName() {
+          calls++;
+          return `${this.firstName} Doe`;
+        },
+      };
+
+      expect(service.interpolate('{{fullName}}', context)).toBe('John Doe');
+      expect(calls).toBe(1);
+    });
+
+    it('should bind this to the context for a method called through this', () => {
+      const context = {
+        firstName: 'John',
+        getFullName() {
+          return this.firstName;
+        },
+      };
+
+      expect(service.interpolate('{{this.getFullName()}}', context)).toBe(
+        'John'
+      );
+    });
   });
 
   describe('safe property reads', () => {
@@ -797,6 +896,37 @@ describe('NgxInterpolation', () => {
       expect(
         service.interpolate('{{user?.nickname}}', { user: { nickname: '' } })
       ).toBe('');
+    });
+
+    it('should short-circuit every link of a safe navigation chain', () => {
+      expect(service.interpolate('{{obj?.a?.b?.c}}', { obj: null })).toBe('');
+      expect(service.interpolate('{{obj?.a?.b?.c}}', { obj: { a: null } })).toBe(
+        ''
+      );
+    });
+
+    it('should short-circuit a safe call in the middle of a chain', () => {
+      expect(
+        service.interpolate('{{user?.getAddress()?.city}}', { user: null })
+      ).toBe('');
+      expect(
+        service.interpolate('{{user?.getAddress()?.city}}', {
+          user: { getAddress: () => null },
+        })
+      ).toBe('');
+    });
+
+    it('should short-circuit a safe property read on a call result', () => {
+      expect(
+        service.interpolate('{{getUser()?.getName()}}', {
+          getUser: () => null,
+        })
+      ).toBe('');
+      expect(
+        service.interpolate('{{getUser()?.getName()}}', {
+          getUser: () => ({ getName: () => 'John' }),
+        })
+      ).toBe('John');
     });
   });
 
@@ -826,6 +956,28 @@ describe('NgxInterpolation', () => {
         })
       ).toBe('John');
     });
+
+    it('should read array indexes and string character indexes', () => {
+      expect(
+        service.interpolate('{{items[1]}}', { items: ['a', 'b'] })
+      ).toBe('b');
+      expect(service.interpolate("{{'abc'[1]}}")).toBe('b');
+    });
+
+    it('should restore the keyed receiver context after a dynamic key call', () => {
+      const context = {
+        obj: {
+          value: 3,
+          getValue() {
+            return this.value;
+          },
+        },
+        key: () => 'getValue',
+      };
+
+      expect(service.interpolate('{{obj[key()]()}}', context)).toBe('3');
+      expect(service.interpolate('{{obj?.[key()]()}}', context)).toBe('3');
+    });
   });
 
   describe('safe keyed reads', () => {
@@ -852,6 +1004,20 @@ describe('NgxInterpolation', () => {
           key: 'name',
         })
       ).toBe('John');
+    });
+
+    it('should still evaluate a safe key when the receiver exists', () => {
+      let calls = 0;
+      const key = () => {
+        calls++;
+        return 'name';
+      };
+
+      expect(service.interpolate('{{obj?.[key()]}}', {
+        obj: { name: 'John' },
+        key,
+      })).toBe('John');
+      expect(calls).toBe(1);
     });
   });
 
@@ -918,6 +1084,58 @@ describe('NgxInterpolation', () => {
       expect(service.interpolate('{{count([1, 2, 3])}}', context)).toBe('3');
       expect(service.interpolate('{{pick({a: 7})}}', context)).toBe('7');
     });
+
+    it('should spread call arguments', () => {
+      const context = {
+        sum: (...values: number[]) =>
+          values.reduce((total, value) => total + value, 0),
+        values: [1, 2, 3],
+      };
+
+      expect(service.interpolate('{{sum(...values)}}', context)).toBe('6');
+    });
+
+    it('should spread arguments of a safe call', () => {
+      const context = {
+        obj: {
+          sum: (...values: number[]) =>
+            values.reduce((total, value) => total + value, 0),
+        },
+        values: [1, 2, 3],
+      };
+
+      expect(service.interpolate('{{obj.sum?.(...values)}}', context)).toBe(
+        '6'
+      );
+    });
+
+    it('should mix positional and spread arguments', () => {
+      expect(
+        service.interpolate('{{join("x", ...values)}}', {
+          join: (...values: Array<string>) => values.join('-'),
+          values: ['a', 'b'],
+        })
+      ).toBe('x-a-b');
+    });
+
+    it('should bind this to the object returned by a call', () => {
+      expect(
+        service.interpolate('{{factory().getValue()}}', {
+          factory: () => ({
+            value: 7,
+            getValue() {
+              return this.value;
+            },
+          }),
+        })
+      ).toBe('7');
+    });
+
+    it('should expose function properties', () => {
+      const fn = (a: number, b: number) => a + b;
+
+      expect(service.interpolate('{{fn.length}}', { fn })).toBe('2');
+    });
   });
 
   describe('safe calls', () => {
@@ -942,6 +1160,26 @@ describe('NgxInterpolation', () => {
       );
     });
 
+    it('should evaluate safe-call arguments once when the receiver exists', () => {
+      let calls = 0;
+      const arg = () => {
+        calls++;
+        return 2;
+      };
+
+      expect(
+        service.interpolate('{{obj?.double(arg())}}', {
+          obj: {
+            double(value: number) {
+              return value * 2;
+            },
+          },
+          arg,
+        })
+      ).toBe('4');
+      expect(calls).toBe(1);
+    });
+
     it('should chain a safe call with a safe property read', () => {
       expect(
         service.interpolate('{{user?.getName()?.length}}', {
@@ -958,6 +1196,195 @@ describe('NgxInterpolation', () => {
       expect(() =>
         service.interpolate('{{obj.value?.()}}', { obj: { value: 42 } })
       ).toThrowError('_ctx.value is not a function');
+    });
+  });
+
+  describe('safe navigation evaluation order', () => {
+    it('should not evaluate call arguments when a safe receiver is null', () => {
+      let calls = 0;
+      const arg = () => {
+        calls++;
+        return 1;
+      };
+
+      expect(
+        service.interpolate('{{obj?.method(arg())}}', { obj: null, arg })
+      ).toBe('');
+      expect(calls).toBe(0);
+
+      expect(service.interpolate('{{fn?.(arg())}}', { fn: null, arg })).toBe(
+        ''
+      );
+      expect(calls).toBe(0);
+
+      expect(
+        service.interpolate('{{obj?.method?.(arg())}}', { obj: null, arg })
+      ).toBe('');
+      expect(calls).toBe(0);
+    });
+
+    it('should not evaluate a safe key when the receiver is null', () => {
+      let calls = 0;
+      const key = () => {
+        calls++;
+        return 'name';
+      };
+
+      expect(service.interpolate('{{obj?.[key()]}}', { obj: null, key })).toBe(
+        ''
+      );
+      expect(calls).toBe(0);
+    });
+
+    it('should evaluate the call receiver before its arguments', () => {
+      const order: Array<string> = [];
+      const context = {
+        arg() {
+          order.push('argument');
+          return 'value';
+        },
+        getObj() {
+          order.push('receiver');
+          return {
+            method(value: string) {
+              order.push('call');
+              return value;
+            },
+          };
+        },
+      };
+
+      expect(service.interpolate('{{getObj().method(arg())}}', context)).toBe(
+        'value'
+      );
+      expect(order).toEqual(['receiver', 'argument', 'call']);
+    });
+
+    it('should not leak a safe miss in an argument into the outer call', () => {
+      expect(
+        service.interpolate('{{format(obj?.name)}}', {
+          obj: null,
+          format: (value: any) => `[${value}]`,
+        })
+      ).toBe('[null]');
+    });
+  });
+
+  describe('arrow functions', () => {
+    it('should evaluate zero-parameter and parameterized arrow functions', () => {
+      expect(service.interpolate('{{(() => 42)()}}')).toBe('42');
+      expect(service.interpolate('{{(x => x * 2)(21)}}')).toBe('42');
+      expect(service.interpolate('{{((a, b) => a + b)(1, 2)}}')).toBe('3');
+    });
+
+    it('should resolve the surrounding context from the arrow body', () => {
+      expect(
+        service.interpolate('{{((x) => x + offset)(1)}}', { offset: 5 })
+      ).toBe('6');
+      expect(
+        service.interpolate('{{(() => this.name)()}}', { name: 'John' })
+      ).toBe('John');
+    });
+
+    it('should pass arrow functions to array methods', () => {
+      expect(
+        service.interpolate('{{items.map(x => x * 2).join(",")}}', {
+          items: [1, 2, 3],
+        })
+      ).toBe('2,4,6');
+    });
+
+    it('should resolve object properties in an arrow body with this binding', () => {
+      expect(
+        service.interpolate(
+          '{{items.map(item => item.getLabel()).join(",")}}',
+          {
+            items: [
+              {
+                name: 'a',
+                getLabel() {
+                  return this.name.toUpperCase();
+                },
+              },
+              {
+                name: 'b',
+                getLabel() {
+                  return this.name.toUpperCase();
+                },
+              },
+            ],
+          }
+        )
+      ).toBe('A,B');
+    });
+
+    it('should support nested arrow functions', () => {
+      expect(service.interpolate('{{(x => y => x + y)(1)(2)}}')).toBe('3');
+    });
+
+    it('should return an object literal from an arrow body', () => {
+      expect(service.interpolate('{{(x => ({value: x}))(1).value}}')).toBe('1');
+    });
+
+    it('should pass an arrow comparator to sort', () => {
+      expect(
+        service.interpolate('{{[3, 1, 2].sort((a, b) => a - b).join(",")}}')
+      ).toBe('1,2,3');
+    });
+
+    it('should keep the interpolation context as this when a callback is invoked elsewhere', () => {
+      const context = {
+        name: 'outer',
+        obj: {
+          name: 'inner',
+          invoke(callback: () => string) {
+            return callback.call(this);
+          },
+        },
+      };
+
+      expect(service.interpolate('{{obj.invoke(() => this.name)}}', context)).toBe(
+        'outer'
+      );
+    });
+
+    it('should let arrow parameters shadow context properties', () => {
+      expect(
+        service.interpolate('{{((name) => name)("inner")}}', { name: 'outer' })
+      ).toBe('inner');
+    });
+  });
+
+  describe('regular expression literals', () => {
+    it('should evaluate regular expression literals', () => {
+      expect(service.interpolate('{{/ab+/gi}}')).toBe('/ab+/gi');
+      expect(service.interpolate('{{/ab+/gi.source}}')).toBe('ab+');
+    });
+
+    it('should call methods on regular expressions', () => {
+      expect(service.interpolate('{{/ab+/i.test("ABBB")}}')).toBe('true');
+      expect(service.interpolate('{{/ab+/i.test("cd")}}')).toBe('false');
+    });
+
+    it('should pass a regular expression to a string method', () => {
+      expect(service.interpolate('{{"a-b-c".replace(/-/g, "_")}}')).toBe(
+        'a_b_c'
+      );
+    });
+
+    it('should expose regular expression flags and properties', () => {
+      expect(service.interpolate('{{/a/g.flags}}')).toBe('g');
+      expect(service.interpolate('{{/a/i.ignoreCase}}')).toBe('true');
+      expect(service.interpolate('{{/a/g.global}}')).toBe('true');
+    });
+
+    it('should call methods on a regular expression from the context', () => {
+      expect(
+        service.interpolate('{{pattern.test(value)}}', {
+          pattern: /ab+/i,
+          value: 'ABBB',
+        })
+      ).toBe('true');
     });
   });
 
@@ -981,6 +1408,102 @@ describe('NgxInterpolation', () => {
     it('should compare null and undefined', () => {
       expect(service.interpolate('{{null == undefined}}')).toBe('true');
       expect(service.interpolate('{{null === undefined}}')).toBe('false');
+    });
+
+    it('should evaluate exponentiation with right associativity', () => {
+      expect(service.interpolate('{{2 ** 3 ** 2}}')).toBe('512');
+      expect(service.interpolate('{{2 * 3 ** 2}}')).toBe('18');
+      expect(service.interpolate('{{(-2) ** 2}}')).toBe('4');
+    });
+
+    it('should nullish coalesce only null and undefined', () => {
+      expect(service.interpolate('{{null ?? "fallback"}}')).toBe('fallback');
+      expect(service.interpolate('{{undefined ?? "fallback"}}')).toBe(
+        'fallback'
+      );
+      expect(service.interpolate('{{0 ?? "fallback"}}')).toBe('0');
+      expect(service.interpolate('{{"" ?? "fallback"}}')).toBe('');
+    });
+
+    it('should short-circuit ??', () => {
+      let calls = 0;
+      const fn = () => {
+        calls++;
+        return 'right';
+      };
+
+      expect(service.interpolate('{{value ?? fn()}}', { value: 0, fn })).toBe(
+        '0'
+      );
+      expect(calls).toBe(0);
+
+      expect(
+        service.interpolate('{{value ?? fn()}}', { value: null, fn })
+      ).toBe('right');
+      expect(calls).toBe(1);
+    });
+
+    it('should evaluate the in operator', () => {
+      expect(
+        service.interpolate("{{'name' in obj}}", { obj: { name: 'John' } })
+      ).toBe('true');
+      expect(service.interpolate("{{'missing' in obj}}", { obj: {} })).toBe(
+        'false'
+      );
+    });
+
+    it('should evaluate the instanceof operator', () => {
+      class Person {}
+
+      const person = new Person();
+
+      expect(
+        service.interpolate('{{person instanceof Person}}', { person, Person })
+      ).toBe('true');
+      expect(
+        service.interpolate('{{person instanceof Date}}', { person, Date })
+      ).toBe('false');
+    });
+
+    it('should return operands from && and ||', () => {
+      expect(service.interpolate('{{0 || "fallback"}}')).toBe('fallback');
+      expect(service.interpolate('{{"a" && "b"}}')).toBe('b');
+      expect(service.interpolate('{{"" || 0}}')).toBe('0');
+    });
+
+    it('should treat false and NaN as non-nullish for ??', () => {
+      expect(service.interpolate('{{value ?? "fallback"}}', { value: false })).toBe(
+        'false'
+      );
+      expect(service.interpolate('{{value ?? "fallback"}}', { value: NaN })).toBe(
+        'NaN'
+      );
+    });
+
+    it('should compose ?? with the other logical operators when parenthesized', () => {
+      expect(
+        service.interpolate("{{(null ?? false) || 'fallback'}}")
+      ).toBe('fallback');
+      expect(
+        service.interpolate("{{(false || null) ?? 'fallback'}}")
+      ).toBe('fallback');
+    });
+
+    it('should evaluate inherited properties with in and subclasses with instanceof', () => {
+      const prototype = { inherited: true };
+      const instance: any = Object.create(prototype);
+
+      class Animal {}
+      class Dog extends Animal {}
+
+      const dog = new Dog();
+
+      expect(
+        service.interpolate("{{'inherited' in instance}}", { instance })
+      ).toBe('true');
+      expect(
+        service.interpolate('{{dog instanceof Animal}}', { dog, Animal })
+      ).toBe('true');
     });
   });
 
@@ -1028,6 +1551,15 @@ describe('NgxInterpolation', () => {
           b: false,
         })
       ).toBe('a');
+    });
+
+    it('should associate an unparenthesized conditional to the right', () => {
+      expect(
+        service.interpolate("{{a ? 'a' : b ? 'b' : 'c'}}", {
+          a: false,
+          b: false,
+        })
+      ).toBe('c');
     });
   });
 
@@ -1117,6 +1649,11 @@ describe('NgxInterpolation', () => {
       expect(service.interpolate('{{a}}{{b}}', { a: 'A', b: 'B' })).toBe('AB');
     });
 
+    it('should ignore interpolation markers inside string literals', () => {
+      expect(service.interpolate("{{'{{'}}")).toBe('{{');
+      expect(service.interpolate("{{'}}'}}")).toBe('}}');
+    });
+
     it('should interpolate multiple expressions with custom delimiters', () => {
       expect(
         service.interpolate('%a% and %b%', { a: 'A', b: 'B' }, {
@@ -1134,6 +1671,106 @@ describe('NgxInterpolation', () => {
 
     it('should ignore whitespace inside the delimiters', () => {
       expect(service.interpolate('{{ 100 }}')).toBe('100');
+    });
+
+    it('should support Angular 21 expressions with custom delimiters', () => {
+      expect(
+        service.interpolate(
+          '[[ [1, ...items] ]]',
+          { items: [2, 3] },
+          { start: '[[', end: ']]' }
+        )
+      ).toBe('1,2,3');
+    });
+
+    it('should support multi-character and multiline custom delimiters', () => {
+      const config = { start: '@@', end: '@@' };
+
+      expect(
+        service.interpolate('@@name@@', { name: 'John' }, config)
+      ).toBe('John');
+      expect(
+        service.interpolate('@@\nname\n@@', { name: 'John' }, config)
+      ).toBe('John');
+    });
+
+    it('should preserve escaped quotes in custom expressions', () => {
+      expect(
+        service.interpolate("%'it\\'s'%", {}, { start: '%', end: '%' })
+      ).toBe("it's");
+    });
+
+    it('should return plain text untouched with custom delimiters', () => {
+      expect(
+        service.interpolate('no interpolation here', {}, { start: '%', end: '%' })
+      ).toBe('no interpolation here');
+    });
+
+    it('should ignore delimiters inside quoted strings', () => {
+      expect(
+        service.interpolate("%'100%'%", {}, { start: '%', end: '%' })
+      ).toBe('100%');
+    });
+
+    it('should leave an unclosed custom interpolation untouched', () => {
+      expect(
+        service.interpolate('%name', { name: 'John' }, { start: '%', end: '%' })
+      ).toBe('%name');
+    });
+
+    it('should reject a blank custom interpolation', () => {
+      let thrown: any;
+
+      try {
+        service.interpolate('%%', {}, { start: '%', end: '%' });
+      } catch (errors) {
+        thrown = errors;
+      }
+
+      expect(Array.isArray(thrown)).toBe(true);
+      expect(thrown[0].msg).toContain('Blank expressions are not allowed');
+    });
+
+    it('should reject empty custom delimiters', () => {
+      expect(() =>
+        service.interpolate('text', {}, { start: '', end: '' })
+      ).toThrowError('Interpolation delimiters must be non-empty strings.');
+    });
+
+    it('should collect every custom expression error', () => {
+      let thrown: any;
+
+      try {
+        service.interpolate('%1 +% and %2 +%', {}, { start: '%', end: '%' });
+      } catch (errors) {
+        thrown = errors;
+      }
+
+      expect(Array.isArray(thrown)).toBe(true);
+      expect(thrown.length).toBe(2);
+    });
+
+    it('should report the source line for a failing custom expression', () => {
+      let thrown: any;
+
+      try {
+        service.interpolate('first line\n%1 +%', {}, { start: '%', end: '%' });
+      } catch (errors) {
+        thrown = errors;
+      }
+
+      expect(Array.isArray(thrown)).toBe(true);
+      expect(thrown[0].span.start.line).toBe(1);
+    });
+
+    it('should reject pipes in custom expressions', () => {
+      expect(() =>
+        service.interpolate(
+          '%value | uppercase%',
+          { value: 'john' },
+          { start: '%', end: '%' }
+        )
+      ).toThrowError("Pipe 'uppercase' is not supported by ngx-interpolation.");
     });
   });
 });
