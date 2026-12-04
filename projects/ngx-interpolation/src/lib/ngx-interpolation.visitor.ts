@@ -20,14 +20,18 @@ import {
   PrefixNot,
   NonNullAssert,
 
+  ParenthesizedExpression,
+
   // Undiscovered
   Chain,
-  KeyedWrite,
-  PropertyWrite,
   ThisReceiver,
   Unary,
   BindingPipe,
   TypeofExpression,
+  VoidExpression,
+  TemplateLiteral,
+  TemplateLiteralElement,
+  TaggedTemplateLiteral,
 } from '@angular/compiler';
 
 export class NgxInterpolationVisitor implements AstVisitor {
@@ -221,10 +225,21 @@ export class NgxInterpolationVisitor implements AstVisitor {
     return ast.visit(this, context);
   }
 
-  // typeof expres
-  visitTypeofExpresion(ast: TypeofExpression, context: any) {
+  // typeof expression
+  visitTypeofExpression(ast: TypeofExpression, context: any) {
     const value = this.visit(ast.expression, context);
     return typeof value;
+  }
+
+  // void expression
+  visitVoidExpression(ast: VoidExpression, context: any) {
+    this.visit(ast.expression, context);
+    return undefined;
+  }
+
+  // Parenthesized expression
+  visitParenthesizedExpression(ast: ParenthesizedExpression, context: any) {
+    return this.visit(ast.expression, context);
   }
 
   // NonNullAssert
@@ -235,8 +250,7 @@ export class NgxInterpolationVisitor implements AstVisitor {
       let name: string = '{}';
       if (
         ast.expression instanceof SafePropertyRead ||
-        ast.expression instanceof PropertyRead ||
-        ast.expression instanceof PropertyWrite
+        ast.expression instanceof PropertyRead
       ) {
         name = ast.expression.name;
       }
@@ -252,26 +266,43 @@ export class NgxInterpolationVisitor implements AstVisitor {
     throw new Error('Method not implemented.');
   }
 
-  // PropertyWrite
-  visitPropertyWrite(ast: PropertyWrite, context: any) {
-    throw new Error('Method not implemented.');
-  }
-
   // ASTWithSource
   visitASTWithSource?(ast: ASTWithSource, context: any) {
     throw new Error('Method not implemented.');
   }
 
-  visitUnary?(ast: Unary, context: any) {
-    throw new Error('Method not implemented.');
+  visitUnary(ast: Unary, context: any) {
+    const value = this.visit(ast.expr, context);
+
+    switch (ast.operator) {
+      case '+':
+        return +value;
+      case '-':
+        return -value;
+      default:
+        throw new Error(`Unsupported unary operation ${ast.operator}`);
+    }
+  }
+
+  visitTemplateLiteral(ast: TemplateLiteral, context: any): never {
+    throw new Error('Template literals are not supported.');
+  }
+
+  visitTemplateLiteralElement(
+    ast: TemplateLiteralElement,
+    context: any
+  ): never {
+    throw new Error('Template literals are not supported.');
+  }
+
+  visitTaggedTemplateLiteral(
+    ast: TaggedTemplateLiteral,
+    context: any
+  ): never {
+    throw new Error('Tagged template literals are not supported.');
   }
 
   visitThisReceiver?(ast: ThisReceiver, context: any) {
-    throw new Error('Method not implemented.');
-  }
-
-  // KeyedWrite
-  visitKeyedWrite(ast: KeyedWrite, context: any) {
     throw new Error('Method not implemented.');
   }
 

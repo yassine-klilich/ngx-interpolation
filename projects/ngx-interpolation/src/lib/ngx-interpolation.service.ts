@@ -7,6 +7,9 @@ import {
   DEFAULT_INTERPOLATION_CONFIG,
   Interpolation,
   AST,
+  ParseLocation,
+  ParseSourceFile,
+  ParseSourceSpan,
 } from '@angular/compiler';
 import { NgxInterpolationVisitor } from './ngx-interpolation.visitor';
 
@@ -37,9 +40,14 @@ export class NgxInterpolation {
       interpolationConfig = DEFAULT_INTERPOLATION_CONFIG;
     }
     let interpolatedString: string;
+    const sourceFile = new ParseSourceFile(input, 'ngx-interpolation');
+    const sourceSpan = new ParseSourceSpan(
+      new ParseLocation(sourceFile, 0, 0, 0),
+      new ParseLocation(sourceFile, input.length, 0, input.length)
+    );
     const astWithSource: ASTWithSource | null = this._parser.parseInterpolation(
       input,
-      context,
+      sourceSpan,
       0,
       null,
       interpolationConfig

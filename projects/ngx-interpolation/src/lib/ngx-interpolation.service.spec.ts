@@ -473,27 +473,163 @@ describe('NgxInterpolation', () => {
     }).toThrowError(`Property 'prop' does not exist`);
   });
 
-  it('visitTypeofExpresion: Must return string', () => {
+  it('visitTypeofExpression: Must return string', () => {
     expect(service.interpolate('{{ typeof "Hello" }}')).toBe('string');
   });
 
-  it('visitTypeofExpresion: Must return function', () => {
+  it('visitTypeofExpression: Must return function', () => {
     const result = service.interpolate('{{ typeof foo }}', { foo: () => {} });
     expect(result).toBe('function');
   });
 
-  it('visitTypeofExpresion: Must return object', () => {
+  it('visitTypeofExpression: Must return object', () => {
     const result = service.interpolate('{{ typeof obj }}', { obj: {} });
     expect(result).toBe('object');
   });
 
-  it('visitTypeofExpresion: Must return object', () => {
+  it('visitTypeofExpression: Must return object', () => {
     const result = service.interpolate('{{ typeof null }}');
     expect(result).toBe('object');
   });
 
-  it('visitTypeofExpresion: Must return undefined', () => {
+  it('visitTypeofExpression: Must return undefined', () => {
     const result = service.interpolate('{{ typeof undefined }}');
     expect(result).toBe('undefined');
   });
+
+	it('should return a plain string literal', () => {
+		expect(service.interpolate("{{'Hello world !'}}")).toBe('Hello world !');
+	});
+
+	it('should return a boolean false literal', () => {
+		expect(service.interpolate('{{false}}')).toBe('false');
+	});
+
+	it('should read a key from a multi-key literal map', () => {
+		expect(service.interpolate('{{({a: 1, b: 2}).b}}')).toBe('2');
+	});
+
+	it('should read a quoted key from a literal map', () => {
+		expect(service.interpolate("{{({'my-key': 1})['my-key']}}")).toBe('1');
+	});
+
+	it('should resolve a keyed read with a dynamic key', () => {
+		expect(
+			service.interpolate('{{person[property]}}', {
+				person: { name: 'John' },
+				property: 'name',
+			})
+		).toBe('John');
+	});
+
+	it('should evaluate every supported binary operator', () => {
+		const cases: Array<[string, string]> = [
+			['{{10 - 3}}', '7'],
+			['{{8 / 2}}', '4'],
+			['{{10 % 3}}', '1'],
+			['{{1 != 2}}', 'true'],
+			['{{1 === 1}}', 'true'],
+			['{{1 !== 2}}', 'true'],
+			['{{1 < 2}}', 'true'],
+			['{{2 > 1}}', 'true'],
+			['{{1 <= 1}}', 'true'],
+			['{{2 >= 3}}', 'false'],
+		];
+
+		for (const [expression, expected] of cases) {
+			expect(service.interpolate(expression))
+				.withContext(expression)
+				.toBe(expected);
+		}
+	});
+
+	it('should evaluate unary plus and minus expressions', () => {
+		expect(service.interpolate('{{-5}}')).toBe('-5');
+		expect(service.interpolate('{{+5}}')).toBe('5');
+		expect(service.interpolate('{{-price}}', { price: 15 })).toBe('-15');
+		expect(service.interpolate('{{-(2 + 3)}}')).toBe('-5');
+	});
+
+	it('should render a void expression as an empty string', () => {
+		expect(service.interpolate('{{void 0}}')).toBe('');
+	});
+
+	it('should evaluate nested parenthesized expressions', () => {
+		expect(service.interpolate('{{((1 + 2)) * 3}}')).toBe('9');
+	});
+
+	it('should interpolate several expressions surrounded by text', () => {
+		expect(
+			service.interpolate('Hi {{name}}, you are {{age}} years old.', {
+				name: 'John',
+				age: 42,
+			})
+		).toBe('Hi John, you are 42 years old.');
+	});
+
+	it('should render a missing context property as an empty string', () => {
+		expect(service.interpolate('{{missing}}', {})).toBe('');
+	});
+
+	it('should fall back to the default delimiters when the config is null', () => {
+		expect(service.interpolate('{{1 + 1}}', undefined, null)).toBe('2');
+	});
+
+	it('should leave text untouched when custom delimiters do not match', () => {
+		expect(
+			service.interpolate('{{1 + 1}}', {}, { start: '[[', end: ']]' })
+		).toBe('{{1 + 1}}');
+	});
+
+	it('should return an empty string for an empty input', () => {
+		expect(service.interpolate('')).toBe('');
+	});
+
+	it('should throw when a pipe expression is used', () => {
+		expect(() =>
+			service.interpolate('{{value | uppercase}}', { value: 'john' })
+		).toThrowError('Method not implemented.');
+	});
+
+	it('should throw when a template literal expression is used', () => {
+		expect(() => service.interpolate('{{ `Hello` }}')).toThrowError(
+			'Template literals are not supported.'
+		);
+	});
+
+	it('should throw the parser errors when an expression is invalid', () => {
+		let thrown: any;
+
+		try {
+			service.interpolate('{{1 +}}');
+		} catch (errors) {
+			thrown = errors;
+		}
+
+		if (!Array.isArray(thrown)) {
+			fail('Expected interpolate() to throw an array of parser errors.');
+			return;
+		}
+
+		expect(thrown.length).toBeGreaterThan(0);
+		expect(thrown[0].msg).toContain('Unexpected end of expression');
+	});
+
+	it('should throw the parser errors when an expression is blank', () => {
+		let thrown: any;
+
+		try {
+			service.interpolate('{{}}');
+		} catch (errors) {
+			thrown = errors;
+		}
+
+		if (!Array.isArray(thrown)) {
+			fail('Expected interpolate() to throw an array of parser errors.');
+			return;
+		}
+
+		expect(thrown.length).toBeGreaterThan(0);
+		expect(thrown[0].msg).toContain('Blank expressions are not allowed');
+	});
 });
