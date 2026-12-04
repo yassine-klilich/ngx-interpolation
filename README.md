@@ -61,6 +61,8 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
 | Safe Call                 | `callFunction?.()`                     |
 | Typeof                    | `typeof foo`                           |
 
+> Pipes are not supported. Expressions such as `{{ value | uppercase }}` throw a `Pipe 'uppercase' is not supported by ngx-interpolation.` error. Format the value before passing it in the context.
+
 # [Installation](#installation)
 
 Install Ngx-Interpolation library from the npm command :

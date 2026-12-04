@@ -176,8 +176,28 @@ export class NgxInterpolationVisitor implements AstVisitor {
     if (!this._isSafeAccess) {
       return null;
     }
+
+    // `obj?.method()` parses as a Call whose receiver is a safe read. If the
+    // method is missing, short-circuit like the other safe accesses instead of
+    // failing while trying to build the error message.
+    if (
+      _context == null &&
+      (ast.receiver instanceof SafePropertyRead ||
+        ast.receiver instanceof SafeKeyedRead ||
+        ast.receiver instanceof SafeCall)
+    ) {
+      this._isSafeAccess = false;
+      return null;
+    }
+
     if (typeof _context !== 'function') {
-      throw new TypeError(`_ctx.${_context.name} is not a function`);
+      const receiverName =
+        ast.receiver instanceof PropertyRead ||
+        ast.receiver instanceof SafePropertyRead
+          ? ast.receiver.name
+          : 'expression';
+
+      throw new TypeError(`_ctx.${receiverName} is not a function`);
     }
 
     return _context.apply(context, args);
@@ -262,13 +282,15 @@ export class NgxInterpolationVisitor implements AstVisitor {
   }
 
   // Pipe
-  visitPipe(ast: BindingPipe, context: any) {
-    throw new Error('Method not implemented.');
+  visitPipe(ast: BindingPipe, context: any): never {
+    throw new Error(
+      `Pipe '${ast.name}' is not supported by ngx-interpolation.`
+    );
   }
 
   // ASTWithSource
-  visitASTWithSource?(ast: ASTWithSource, context: any) {
-    throw new Error('Method not implemented.');
+  visitASTWithSource(ast: ASTWithSource, context: any) {
+    return this.visit(ast.ast, context);
   }
 
   visitUnary(ast: Unary, context: any) {
@@ -302,12 +324,18 @@ export class NgxInterpolationVisitor implements AstVisitor {
     throw new Error('Tagged template literals are not supported.');
   }
 
-  visitThisReceiver?(ast: ThisReceiver, context: any) {
-    throw new Error('Method not implemented.');
+  visitThisReceiver(ast: ThisReceiver, context: any) {
+    return this.visitImplicitReceiver(ast, context);
   }
 
   // Chain
   visitChain(ast: Chain, context: any) {
-    throw new Error('Method not implemented.');
+    let result: any;
+
+    for (const expression of ast.expressions) {
+      result = this.visit(expression, context);
+    }
+
+    return result;
   }
 }

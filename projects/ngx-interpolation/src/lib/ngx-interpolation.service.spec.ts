@@ -1,6 +1,19 @@
 import { TestBed } from '@angular/core/testing';
+import {
+  AbsoluteSourceSpan,
+  Chain,
+  DEFAULT_INTERPOLATION_CONFIG,
+  Lexer,
+  LiteralPrimitive,
+  ParseLocation,
+  ParseSourceFile,
+  ParseSourceSpan,
+  ParseSpan,
+  Parser,
+} from '@angular/compiler';
 
 import { NgxInterpolation } from './ngx-interpolation.service';
+import { NgxInterpolationVisitor } from './ngx-interpolation.visitor';
 
 describe('NgxInterpolation', () => {
   let service: NgxInterpolation;
@@ -585,16 +598,66 @@ describe('NgxInterpolation', () => {
 		expect(service.interpolate('')).toBe('');
 	});
 
+	it('should return an empty string when a safe call targets a missing method', () => {
+		expect(service.interpolate('{{obj?.missing()}}', { obj: {} })).toBe('');
+	});
+
+	it('should throw a clear error when a call targets a missing method without safe navigation', () => {
+		expect(() => service.interpolate('{{obj.missing()}}', { obj: {} }))
+			.toThrowError('_ctx.missing is not a function');
+	});
+
 	it('should throw when a pipe expression is used', () => {
 		expect(() =>
 			service.interpolate('{{value | uppercase}}', { value: 'john' })
-		).toThrowError('Method not implemented.');
+		).toThrowError(
+			"Pipe 'uppercase' is not supported by ngx-interpolation."
+		);
 	});
 
 	it('should throw when a template literal expression is used', () => {
 		expect(() => service.interpolate('{{ `Hello` }}')).toThrowError(
 			'Template literals are not supported.'
 		);
+	});
+
+	it('should resolve properties accessed through this', () => {
+		expect(
+			service.interpolate('{{this.firstName}}', { firstName: 'John' })
+		).toBe('John');
+	});
+
+	it('should delegate an ASTWithSource to its inner AST', () => {
+		const parser = new Parser(new Lexer());
+		const source = '{{1 + 1}}';
+		const file = new ParseSourceFile(source, 'spec');
+		const span = new ParseSourceSpan(
+			new ParseLocation(file, 0, 0, 0),
+			new ParseLocation(file, source.length, 0, source.length)
+		);
+		const astWithSource = parser.parseInterpolation(
+			source,
+			span,
+			0,
+			null,
+			DEFAULT_INTERPOLATION_CONFIG
+		);
+
+		const visitor = new NgxInterpolationVisitor();
+
+		expect(visitor.visit(astWithSource!)).toBe(astWithSource!.ast);
+	});
+
+	it('should evaluate all chain expressions and return the last value', () => {
+		const visitor = new NgxInterpolationVisitor();
+		const span = new ParseSpan(0, 0);
+		const sourceSpan = new AbsoluteSourceSpan(0, 0);
+		const chain = new Chain(span, sourceSpan, [
+			new LiteralPrimitive(span, sourceSpan, 1),
+			new LiteralPrimitive(span, sourceSpan, 2),
+		]);
+
+		expect(visitor.visit(chain)).toBe(2);
 	});
 
 	it('should throw the parser errors when an expression is invalid', () => {
