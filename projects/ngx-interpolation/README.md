@@ -2,7 +2,7 @@
 
 [![Generic badge](https://img.shields.io/badge/npm%20package-v4.0.0-3FB911.svg)](https://www.npmjs.com/package/ngx-interpolation)
 
-Ngx-Interpolation is an Angular lightweight library to interprate string interpolation expressions.
+Ngx-Interpolation is an Angular lightweight library to interpret string interpolation expressions.
 
 Ngx-Interpolation uses Angular string interpolation parser to parse your expressions.
 
@@ -10,6 +10,7 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
 
 - [Angular versions](#versions)
 - [Supported Interpolation Expressions](#support)
+- [Behavior notes](#behavior-notes)
 - [Installation](#installation)
 - [How to use](#how-to-use)
   - [Import NgxInterpolation class](#import)
@@ -28,6 +29,10 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
     - [Safe Keyed Read](#safekeyedread)
     - [Safe Call Function](#safecall)
     - [Typeof](#typeof)
+    - [Unary](#unary)
+    - [Void](#void)
+    - [Parenthesized](#parenthesized)
+    - [This](#this)
   - [Custom encapsulation delimiters](#delimiters)
 
 # [Angular versions](#versions)
@@ -59,9 +64,24 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
 | Safe Property Read        | `obj?.prop`                            |
 | Safe Keyed Read           | `obj?.['prop']`                        |
 | Safe Call                 | `callFunction?.()`                     |
+| Non-Null Assert           | `prop!`                                |
 | Typeof                    | `typeof foo`                           |
+| Unary                     | `+value` or `-value`                   |
+| Void                      | `void expression`                      |
+| Parenthesized             | `(expression)`                         |
+| This                      | `this.prop`                            |
 
 > Pipes are not supported. Expressions such as `{{ value | uppercase }}` throw a `Pipe 'uppercase' is not supported by ngx-interpolation.` error. Format the value before passing it in the context.
+
+> Template literals and tagged template literals are not supported.
+
+# [Behavior notes](#behavior-notes)
+
+- Missing properties and safe-navigation misses render an empty string.
+- A missing root property also renders an empty string when no context is supplied.
+- `&&` and `||` short-circuit, so the right side is not evaluated when the result is already known.
+- When a method is called, `this` is bound to the object that owns the method.
+- Pipes and template literals are unsupported (see the notes above).
 
 # [Installation](#installation)
 
@@ -123,12 +143,12 @@ interpolation.interpolate("{{({key: 100}).key}}"); // => 100
 
 - ### [Binary](#binary)
 
-Binary expression is the Javascript arithmetic operators addition(+), subtraction(-), multiplication(\*), and division(/).
+Binary expressions support the JavaScript arithmetic (`+`, `-`, `*`, `/`, `%`), comparison (`==`, `!=`, `===`, `!==`, `<`, `>`, `<=`, `>=`) and logical (`&&`, `||`) operators.
 
-Except the expressions that promote side effects, including:
+The following are not supported:
 
 - Assignments (=, +=, -=, ...)
-- Operators such as new, typeof, instanceof, etc.
+- Operators such as new, instanceof, etc.
 - Chaining expressions with ; or ,
 - The increment and decrement operators ++ and --
 - Some of the ES2015+ operators
@@ -352,6 +372,50 @@ Examples :
 const interpolation: NgxInterpolation = new NgxInterpolation();
 
 interpolation.interpolate("{{typeof 'John Doe'}}"); // => string
+```
+
+- ### [Unary](#unary)
+
+Unary plus and minus operators, with JavaScript type coercion.
+
+```typescript
+const interpolation: NgxInterpolation = new NgxInterpolation();
+
+interpolation.interpolate('{{-5}}'); // => -5
+interpolation.interpolate('{{+"5" + 1}}'); // => 6
+```
+
+- ### [Void](#void)
+
+The `void` operator evaluates its operand and renders an empty string.
+
+```typescript
+const interpolation: NgxInterpolation = new NgxInterpolation();
+
+interpolation.interpolate('{{void 0}}'); // => <RETURNS AN EMPTY STRING>
+```
+
+- ### [Parenthesized](#parenthesized)
+
+Parenthesized expressions are evaluated as a single expression.
+
+```typescript
+const interpolation: NgxInterpolation = new NgxInterpolation();
+
+interpolation.interpolate('{{(1 + 2) * 3}}'); // => 9
+```
+
+- ### [This](#this)
+
+Context properties can also be read explicitly through `this`.
+
+```typescript
+const interpolation: NgxInterpolation = new NgxInterpolation();
+const context: any = {
+  firstName: "John",
+};
+
+interpolation.interpolate('{{this.firstName}}', context); // => John
 ```
 
 ## [Custom encapsulation delimiters](#delimiters)
