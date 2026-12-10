@@ -74,25 +74,19 @@ export class NgxInterpolationVisitor implements AstVisitor {
 
   // PropertyRead
   visitPropertyRead(ast: PropertyRead, context: any) {
-    const receiver = this.#evaluate(ast.receiver, context);
-
-    if (receiver === SAFE_NAVIGATION_MISS) {
-      return SAFE_NAVIGATION_MISS;
-    }
-
-    // A missing root property (implicit receiver without a context) is treated
-    // as an absent value instead of crashing on `null[ast.name]`.
-    if (receiver == null && ast.receiver instanceof ImplicitReceiver) {
-      return undefined;
-    }
-
-    this._receiverContext = receiver;
-
-    return receiver[ast.name];
+    return this.#readProperty(ast, context, false);
   }
 
   // SafePropertyRead
   visitSafePropertyRead(ast: SafePropertyRead, context: any) {
+    return this.#readProperty(ast, context, true);
+  }
+
+  #readProperty(
+    ast: PropertyRead | SafePropertyRead,
+    context: any,
+    safe: boolean
+  ) {
     const receiver = this.#evaluate(ast.receiver, context);
 
     if (receiver === SAFE_NAVIGATION_MISS) {
@@ -100,7 +94,15 @@ export class NgxInterpolationVisitor implements AstVisitor {
     }
 
     if (receiver == null) {
-      return SAFE_NAVIGATION_MISS;
+      if (safe) {
+        return SAFE_NAVIGATION_MISS;
+      }
+
+      // A missing root property (implicit receiver without a context) is
+      // treated as an absent value instead of crashing on `null[ast.name]`.
+      if (ast.receiver instanceof ImplicitReceiver) {
+        return undefined;
+      }
     }
 
     this._receiverContext = receiver;
@@ -114,94 +116,69 @@ export class NgxInterpolationVisitor implements AstVisitor {
       return this.#visitAssignment(ast, context);
     }
 
-    const leftValue = this.#normalize(
-      this.#evaluate(ast.left, context)
-    );
+    const leftValue = this.#value(ast.left, context);
 
     // Evaluate the right side lazily so `&&` and `||` keep their
     // short-circuit behavior.
     if (ast.operation === '&&') {
-      return leftValue && this.#normalize(this.#evaluate(ast.right, context));
+      return leftValue && this.#value(ast.right, context);
     }
 
     if (ast.operation === '||') {
-      return leftValue || this.#normalize(this.#evaluate(ast.right, context));
+      return leftValue || this.#value(ast.right, context);
     }
 
     if (ast.operation === '??') {
-      return leftValue ?? this.#normalize(this.#evaluate(ast.right, context));
+      return leftValue ?? this.#value(ast.right, context);
     }
 
-    const rightValue = this.#normalize(
-      this.#evaluate(ast.right, context)
-    );
-    let result: any;
+    const rightValue = this.#value(ast.right, context);
 
     switch (ast.operation) {
       case '+':
-        result = leftValue + rightValue;
-        break;
+        return leftValue + rightValue;
       case '-':
-        result = leftValue - rightValue;
-        break;
+        return leftValue - rightValue;
       case '*':
-        result = leftValue * rightValue;
-        break;
+        return leftValue * rightValue;
       case '/':
-        result = leftValue / rightValue;
-        break;
+        return leftValue / rightValue;
       case '%':
-        result = leftValue % rightValue;
-        break;
+        return leftValue % rightValue;
       case '**':
-        result = leftValue ** rightValue;
-        break;
+        return leftValue ** rightValue;
       case 'in':
-        result = leftValue in rightValue;
-        break;
+        return leftValue in rightValue;
       case 'instanceof':
-        result = leftValue instanceof rightValue;
-        break;
+        return leftValue instanceof rightValue;
       case '==':
-        result = leftValue == rightValue;
-        break;
+        return leftValue == rightValue;
       case '!=':
-        result = leftValue != rightValue;
-        break;
+        return leftValue != rightValue;
       case '===':
-        result = leftValue === rightValue;
-        break;
+        return leftValue === rightValue;
       case '!==':
-        result = leftValue !== rightValue;
-        break;
+        return leftValue !== rightValue;
       case '<':
-        result = leftValue < rightValue;
-        break;
+        return leftValue < rightValue;
       case '>':
-        result = leftValue > rightValue;
-        break;
+        return leftValue > rightValue;
       case '<=':
-        result = leftValue <= rightValue;
-        break;
+        return leftValue <= rightValue;
       case '>=':
-        result = leftValue >= rightValue;
-        break;
+        return leftValue >= rightValue;
       default:
         throw new Error(`Unsupported operation ${ast.operation}`);
     }
-
-    return result;
   }
 
   // Conditional
   visitConditional(ast: Conditional, context: any) {
-    const conditionResult = this.#normalize(
-      this.#evaluate(ast.condition, context)
-    );
+    const conditionResult = this.#value(ast.condition, context);
 
     return conditionResult
-      ? this.#normalize(this.#evaluate(ast.trueExp, context))
-      : this.#normalize(this.#evaluate(ast.falseExp, context));
+      ? this.#value(ast.trueExp, context)
+      : this.#value(ast.falseExp, context);
   }
 
   // ImplicitReceiver
@@ -211,38 +188,12 @@ export class NgxInterpolationVisitor implements AstVisitor {
 
   // KeyedRead
   visitKeyedRead(ast: KeyedRead, context: any) {
-    const obj = this.#evaluate(ast.receiver, context);
-
-    if (obj === SAFE_NAVIGATION_MISS) {
-      return SAFE_NAVIGATION_MISS;
-    }
-
-    this._receiverContext = obj;
-
-    const key = this.#normalize(this.#evaluate(ast.key, context));
-
-    // Evaluating the key can contain calls that change the receiver context;
-    // restore it so a following call still binds to the keyed object.
-    this._receiverContext = obj;
-
-    return obj[key];
+    return this.#readKey(ast, context, false);
   }
 
   // LiteralArray
   visitLiteralArray(ast: LiteralArray, context: any) {
-    const result: Array<any> = [];
-
-    for (const expression of ast.expressions) {
-      if (expression instanceof SpreadElement) {
-        result.push(
-          ...this.#normalize(this.#evaluate(expression.expression, context))
-        );
-      } else {
-        result.push(this.#normalize(this.#evaluate(expression, context)));
-      }
-    }
-
-    return result;
+    return this.#values(ast.expressions, context);
   }
 
   // LiteralMap
@@ -250,9 +201,7 @@ export class NgxInterpolationVisitor implements AstVisitor {
     const obj: any = {};
 
     ast.keys.forEach((key, index) => {
-      const value = this.#normalize(
-        this.#evaluate(ast.values[index], context)
-      );
+      const value = this.#value(ast.values[index], context);
 
       if (key.kind === 'spread') {
         Object.assign(obj, value);
@@ -277,26 +226,35 @@ export class NgxInterpolationVisitor implements AstVisitor {
       this._legacySafeNavigation++;
 
       try {
-        return this.#normalize(this.#evaluate(ast.args[0], context));
+        return this.#value(ast.args[0], context);
       } finally {
         this._legacySafeNavigation--;
       }
     }
 
-    const _context = this.#evaluate(ast.receiver, context);
+    return this.#invoke(ast, context, false);
+  }
+
+  // SafeCall
+  visitSafeCall(ast: SafeCall, context: any) {
+    return this.#invoke(ast, context, true);
+  }
+
+  #invoke(ast: Call | SafeCall, context: any, safe: boolean) {
+    const callee = this.#evaluate(ast.receiver, context);
     const receiverContext = this.#callReceiver(ast.receiver, context);
 
-    if (_context === SAFE_NAVIGATION_MISS) {
+    if (callee === SAFE_NAVIGATION_MISS || (safe && callee == null)) {
       return SAFE_NAVIGATION_MISS;
     }
 
     // Arguments are evaluated after the receiver. Isolate their receiver
     // context so a nested call cannot change the `this` of this call.
     const previousReceiverContext = this._receiverContext;
-    const args: Array<any> = this.#callArguments(ast.args, context);
+    const args: Array<any> = this.#values(ast.args, context);
     this._receiverContext = previousReceiverContext;
 
-    if (typeof _context !== 'function') {
+    if (typeof callee !== 'function') {
       const receiverName =
         ast.receiver instanceof PropertyRead ||
         ast.receiver instanceof SafePropertyRead
@@ -306,48 +264,22 @@ export class NgxInterpolationVisitor implements AstVisitor {
       throw new TypeError(`_ctx.${receiverName} is not a function`);
     }
 
-    return _context.apply(receiverContext, args);
-  }
-
-  // SafeCall
-  visitSafeCall(ast: SafeCall, context: any) {
-    const _context = this.#evaluate(ast.receiver, context);
-    const receiverContext = this.#callReceiver(ast.receiver, context);
-
-    if (_context === SAFE_NAVIGATION_MISS) {
-      return SAFE_NAVIGATION_MISS;
-    }
-
-    if (_context == null) {
-      return SAFE_NAVIGATION_MISS;
-    }
-
-    const previousReceiverContext = this._receiverContext;
-    const args: Array<any> = this.#callArguments(ast.args, context);
-    this._receiverContext = previousReceiverContext;
-
-    if (typeof _context !== 'function') {
-      const receiverName =
-        ast.receiver instanceof PropertyRead ||
-        ast.receiver instanceof SafePropertyRead
-          ? ast.receiver.name
-          : 'expression';
-
-      throw new TypeError(`_ctx.${receiverName} is not a function`);
-    }
-
-    return _context.apply(receiverContext, args);
+    return callee.apply(receiverContext, args);
   }
 
   // SafeKeyedRead
   visitSafeKeyedRead(ast: SafeKeyedRead, context: any) {
+    return this.#readKey(ast, context, true);
+  }
+
+  #readKey(ast: KeyedRead | SafeKeyedRead, context: any, safe: boolean) {
     const obj = this.#evaluate(ast.receiver, context);
 
     if (obj === SAFE_NAVIGATION_MISS) {
       return SAFE_NAVIGATION_MISS;
     }
 
-    if (obj == null) {
+    if (obj == null && safe) {
       return SAFE_NAVIGATION_MISS;
     }
 
@@ -355,7 +287,7 @@ export class NgxInterpolationVisitor implements AstVisitor {
 
     // Skip the key entirely when the receiver short-circuits, matching `?.`
     // semantics. Also restore the receiver context after evaluating the key.
-    const key = this.#normalize(this.#evaluate(ast.key, context));
+    const key = this.#value(ast.key, context);
     this._receiverContext = obj;
 
     return obj[key];
@@ -363,13 +295,12 @@ export class NgxInterpolationVisitor implements AstVisitor {
 
   // PrefixNot
   visitPrefixNot(ast: PrefixNot, context: any) {
-    const value = this.#normalize(this.#evaluate(ast.expression, context));
-    return !value;
+    return !this.#value(ast.expression, context);
   }
 
   // visit
   visit(ast: AST, context?: any) {
-    return this.#normalize(this.#evaluate(ast, context));
+    return this.#value(ast, context);
   }
 
   // Resolve the `this` value for a method call: the object that owns the
@@ -387,17 +318,15 @@ export class NgxInterpolationVisitor implements AstVisitor {
     return context;
   }
 
-  // Evaluate call arguments, expanding any spread arguments.
-  #callArguments(args: Array<AST>, context: any): Array<any> {
+  // Evaluate a list of expressions, expanding any spread elements.
+  #values(expressions: Array<AST>, context: any): Array<any> {
     const values: Array<any> = [];
 
-    for (const arg of args) {
-      if (arg instanceof SpreadElement) {
-        values.push(
-          ...this.#normalize(this.#evaluate(arg.expression, context))
-        );
+    for (const expression of expressions) {
+      if (expression instanceof SpreadElement) {
+        values.push(...this.#value(expression.expression, context));
       } else {
-        values.push(this.#normalize(this.#evaluate(arg, context)));
+        values.push(this.#value(expression, context));
       }
     }
 
@@ -419,14 +348,12 @@ export class NgxInterpolationVisitor implements AstVisitor {
   // Parenthesized expression. Parentheses break an optional chain, so a
   // short-circuit is converted to a real `undefined` here.
   visitParenthesizedExpression(ast: ParenthesizedExpression, context: any) {
-    return this.#normalize(this.#evaluate(ast.expression, context));
+    return this.#value(ast.expression, context);
   }
 
   // NonNullAssert
   visitNonNullAssert(ast: NonNullAssert, context: any) {
-    const value: any = this.#normalize(
-      this.#evaluate(ast.expression, context)
-    );
+    const value: any = this.#value(ast.expression, context);
 
     if (value == null) {
       let name: string = '{}';
@@ -460,7 +387,7 @@ export class NgxInterpolationVisitor implements AstVisitor {
       return this.#visitUpdate(ast, context);
     }
 
-    const value = this.#normalize(this.#evaluate(ast.expr, context));
+    const value = this.#value(ast.expr, context);
 
     switch (ast.operator) {
       case '+':
@@ -553,7 +480,7 @@ export class NgxInterpolationVisitor implements AstVisitor {
 
   // Spread element (arrays, maps and call arguments expand it themselves).
   visitSpreadElement(ast: SpreadElement, context: any) {
-    return this.#normalize(this.#evaluate(ast.expression, context));
+    return this.#value(ast.expression, context);
   }
 
   visitThisReceiver(ast: ThisReceiver, context: any) {
@@ -573,7 +500,7 @@ export class NgxInterpolationVisitor implements AstVisitor {
     let result: any;
 
     for (const expression of ast.expressions) {
-      result = this.#normalize(this.#evaluate(expression, context));
+      result = this.#value(expression, context);
     }
 
     return result;
@@ -586,6 +513,10 @@ export class NgxInterpolationVisitor implements AstVisitor {
 
   #evaluate(ast: AST, context: any): any {
     return ast.visit(this, context);
+  }
+
+  #value(ast: AST, context: any): any {
+    return this.#normalize(this.#evaluate(ast, context));
   }
 
   #normalize(value: any): any {
@@ -609,7 +540,7 @@ export class NgxInterpolationVisitor implements AstVisitor {
     const target = this.#resolveWriteTarget(ast.left, context);
 
     if (ast.operation === '=') {
-      const value = this.#normalize(this.#evaluate(ast.right, context));
+      const value = this.#value(ast.right, context);
       target.set(value);
       return value;
     }
@@ -624,7 +555,7 @@ export class NgxInterpolationVisitor implements AstVisitor {
       if (current != null) return current;
     }
 
-    const right = this.#normalize(this.#evaluate(ast.right, context));
+    const right = this.#value(ast.right, context);
     let result: any;
 
     switch (ast.operation) {
@@ -682,34 +613,24 @@ export class NgxInterpolationVisitor implements AstVisitor {
       expression = expression.expression;
     }
 
+    let obj: any;
+    let key: any;
+
     if (expression instanceof PropertyRead) {
-      const obj = this.#normalize(
-        this.#evaluate(expression.receiver, context)
-      );
-      const name = expression.name;
-
-      return {
-        get: () => obj[name],
-        set: (value: any) => {
-          obj[name] = value;
-        },
-      };
+      obj = this.#value(expression.receiver, context);
+      key = expression.name;
+    } else if (expression instanceof KeyedRead) {
+      obj = this.#value(expression.receiver, context);
+      key = this.#value(expression.key, context);
+    } else {
+      throw new Error('Unsupported assignment target');
     }
 
-    if (expression instanceof KeyedRead) {
-      const obj = this.#normalize(
-        this.#evaluate(expression.receiver, context)
-      );
-      const key = this.#normalize(this.#evaluate(expression.key, context));
-
-      return {
-        get: () => obj[key],
-        set: (value: any) => {
-          obj[key] = value;
-        },
-      };
-    }
-
-    throw new Error('Unsupported assignment target');
+    return {
+      get: () => obj[key],
+      set: (value: any) => {
+        obj[key] = value;
+      },
+    };
   }
 }
