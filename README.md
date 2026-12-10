@@ -1,6 +1,6 @@
 # Ngx-Interpolation
 
-[![Generic badge](https://img.shields.io/badge/npm%20package-v5.0.0-3FB911.svg)](https://www.npmjs.com/package/ngx-interpolation)
+[![Generic badge](https://img.shields.io/badge/npm%20package-v6.0.0-3FB911.svg)](https://www.npmjs.com/package/ngx-interpolation)
 
 Ngx-Interpolation is an Angular lightweight library to interpret string interpolation expressions.
 
@@ -35,6 +35,7 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
     - [This](#this)
     - [Spread](#spread)
     - [Arrow Function](#arrowfunction)
+    - [Assignment and Update](#assignment)
     - [Regular Expression](#regularexpression)
   - [Custom encapsulation delimiters](#delimiters)
 
@@ -50,7 +51,8 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
 | [v2.0.9](https://www.npmjs.com/package/ngx-interpolation/v/2.0.9) | v18.x           |
 | [v3.0.1](https://www.npmjs.com/package/ngx-interpolation/v/3.0.1) | v19.x           |
 | [v4.0.0](https://www.npmjs.com/package/ngx-interpolation/v/4.0.0) | v20.x           |
-| v5.0.0                                                            | v21.2.x+        |
+| [v5.0.0](https://www.npmjs.com/package/ngx-interpolation/v/5.0.0) | v21.2.x+        |
+| v6.0.0                                                            | v22.3.x+        |
 
 # [Supported Interpolation Expressions](#support)
 
@@ -76,13 +78,15 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
 | This                      | `this.prop`                            |
 | Spread                    | `[...items]` or `({...object})`        |
 | Arrow Function            | `(value) => value * 2`                 |
+| Assignment                | `value = 1` (inside arrow functions)   |
+| Update                    | `value++`, `++value` (arrow functions) |
 | Regular Expression        | `/ab+/gi`                              |
 
 > Pipes are not supported. Expressions such as `{{ value | uppercase }}` throw a `Pipe 'uppercase' is not supported by ngx-interpolation.` error. Format the value before passing it in the context.
 
 > Template literals and tagged template literals are not supported.
 
-> Arrow functions, spread elements and regular expression literals require Angular 21.2 or newer.
+> Angular 22.3 or newer is required. Arrow functions, spread elements, regular expression literals, assignments and update operators are parsed by the Angular 22 expression parser.
 
 # [Behavior notes](#behavior-notes)
 
@@ -90,9 +94,12 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
 - A missing root property also renders an empty string when no context is supplied.
 - `&&` and `||` short-circuit, so the right side is not evaluated when the result is already known.
 - `??` short-circuits as well and only falls back for `null` and `undefined`.
+- Optional chaining follows JavaScript semantics: a miss produces `undefined` (not `null`) and only guards the link that uses `?.`. For example, `obj?.a.b` still throws when `obj` exists but `a` is missing. Parentheses end the chain.
+- The Angular 22 `$safeNavigationMigration(...)` helper is supported and restores the legacy `null` result for optional chaining.
 - Optional chaining short-circuits before evaluating call arguments and keyed expressions.
 - When a method is called, `this` is bound to the object that owns the method.
-- Arrow functions capture the surrounding interpolation context, so outer properties remain available in the body.
+- Arrow functions capture the surrounding interpolation context, so outer properties remain available in the body. Writes to context properties are visible after the arrow returns.
+- Assignments and `++`/`--` are accepted inside arrow function bodies, matching Angular 22. Elsewhere the Angular parser rejects them.
 - Spread elements expand arrays, objects and call arguments.
 - Pipes and template literals are unsupported (see the notes above).
 
@@ -103,6 +110,8 @@ Install Ngx-Interpolation library from the npm command :
 ```
 npm install ngx-interpolation
 ```
+
+> Angular 22 requires Node.js `^22.22.3`, `^24.15.0` or `>=26.0.0`.
 
 # [How to use](#how-to-use)
 
@@ -158,13 +167,14 @@ interpolation.interpolate("{{({key: 100}).key}}"); // => 100
 
 Binary expressions support the JavaScript arithmetic (`+`, `-`, `*`, `/`, `%`, `**`), comparison (`==`, `!=`, `===`, `!==`, `<`, `>`, `<=`, `>=`, `in`, `instanceof`), logical (`&&`, `||`) and nullish coalescing (`??`) operators.
 
+Assignments (`=`, `+=`, `-=`, `*=`, `/=`, `%=`, `**=`, `&&=`, `||=`, `??=`) and update operators (`++`, `--`) are supported inside arrow function bodies. Angular rejects them in a binding or interpolation outside an arrow function.
+
 The following are not supported:
 
-- Assignments (=, +=, -=, ...)
-- Operators such as new
-- Chaining expressions with ; or ,
-- The increment and decrement operators ++ and --
-- Some of the ES2015+ operators
+- Operators such as `new`
+- Chaining expressions with `;` or `,`
+- Bitwise operators
+- Destructuring assignments
 
 Examples :
 
@@ -328,7 +338,9 @@ let context: any = {
 };
 
 interpolation.interpolate("{{prop1?.prop2?.prop3?.prop4}}", context); // => Alohaaa !
-interpolation.interpolate("{{prop5?.prop6?.prop7.prop8}}", context); // => <RETURNS AN EMPTY STRING>
+interpolation.interpolate("{{prop5?.prop6?.prop7?.prop8}}", context); // => <RETURNS AN EMPTY STRING>
+// The final link is not optional, so this throws when prop7 is missing:
+// interpolation.interpolate("{{prop5?.prop6?.prop7.prop8}}", context);
 ```
 
 - ### [Safe Keyed Read](#safekeyedread)
@@ -353,7 +365,9 @@ let context: any = {
 };
 
 interpolation.interpolate("{{prop1?.prop2?.['prop3']}}", context); // => Salamo Alikoum!
-interpolation.interpolate("{{prop5?.prop6?.['prop7'].prop8}}", context); // => <RETURNS AN EMPTY STRING>
+interpolation.interpolate("{{prop5?.prop6?.['prop7']?.prop8}}", context); // => <RETURNS AN EMPTY STRING>
+// The final link is not optional, so this throws when prop7 is missing:
+// interpolation.interpolate("{{prop5?.prop6?.['prop7'].prop8}}", context);
 ```
 
 - ### [Safe Function Call](#safecall)
@@ -462,6 +476,19 @@ interpolation.interpolate('{{(x => x * 2)(21)}}'); // => 42
 interpolation.interpolate('{{items.map(item => item * 2).join(",")}}', {
   items: [1, 2, 3],
 }); // => 2,4,6
+```
+
+- ### [Assignment and Update](#assignment)
+
+Angular 22 allows assignments and `++`/`--` inside arrow function bodies. The assignment returns the assigned value, prefix updates return the new value and postfix updates return the previous value.
+
+```typescript
+const interpolation: NgxInterpolation = new NgxInterpolation();
+const context: any = { count: 1 };
+
+interpolation.interpolate('{{(() => count++)()}}', context); // => 1
+interpolation.interpolate('{{(() => count += 5)()}}', context); // => 7
+interpolation.interpolate('{{((value) => value = 5)(2)}}'); // => 5
 ```
 
 - ### [Regular Expression](#regularexpression)

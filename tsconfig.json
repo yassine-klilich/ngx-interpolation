@@ -2,7 +2,6 @@
 {
   "compileOnSave": false,
   "compilerOptions": {
-    "baseUrl": "./",
     "outDir": "./dist/out-tsc",
     "forceConsistentCasingInFileNames": true,
     "esModuleInterop": true,
@@ -15,7 +14,7 @@
     "sourceMap": true,
     "paths": {
       "ngx-interpolation": [
-        "dist/ngx-interpolation"
+        "./dist/ngx-interpolation"
       ]
     },
     "declaration": false,
