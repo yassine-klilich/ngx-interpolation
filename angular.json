@@ -10,14 +10,13 @@
       "prefix": "lib",
       "architect": {
         "build": {
-          "builder": "@angular/build:ng-packagr",
+          "builder": "@angular/build:library",
           "options": {
-            "project": "projects/ngx-interpolation/ng-package.json"
+            "tsConfig": "projects/ngx-interpolation/tsconfig.lib.prod.json",
+            "outputPath": "dist/ngx-interpolation"
           },
           "configurations": {
-            "production": {
-              "tsConfig": "projects/ngx-interpolation/tsconfig.lib.prod.json"
-            },
+            "production": {},
             "development": {
               "tsConfig": "projects/ngx-interpolation/tsconfig.lib.json"
             }

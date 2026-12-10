@@ -2,6 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import {
   AbsoluteSourceSpan,
   Chain,
+  EmptyExpr,
   Lexer,
   LiteralPrimitive,
   ParseLocation,
@@ -462,9 +463,9 @@ describe('NgxInterpolation', () => {
     expect(service.interpolate("{{prop1?.prop2?.['prop3']}}", context)).toBe(
       'Salam Alikoum!'
     );
-    expect(
+    expect(() =>
       service.interpolate("{{prop5?.prop6?.['prop7'].prop8}}", context)
-    ).toBe('');
+    ).toThrowError("Cannot read properties of undefined (reading 'prop8')");
   });
 
   it('NonNullAssert: Must return Hello', () => {
@@ -597,8 +598,9 @@ describe('NgxInterpolation', () => {
 		expect(service.interpolate('')).toBe('');
 	});
 
-	it('should return an empty string when a safe call targets a missing method', () => {
-		expect(service.interpolate('{{obj?.missing()}}', { obj: {} })).toBe('');
+	it('should throw when an optional receiver exists but the method is missing', () => {
+		expect(() => service.interpolate('{{obj?.missing()}}', { obj: {} }))
+			.toThrowError('_ctx.missing is not a function');
 	});
 
 	it('should throw a clear error when a call targets a missing method without safe navigation', () => {
@@ -1266,7 +1268,7 @@ describe('NgxInterpolation', () => {
           obj: null,
           format: (value: any) => `[${value}]`,
         })
-      ).toBe('[null]');
+      ).toBe('[undefined]');
     });
   });
 
@@ -1352,6 +1354,22 @@ describe('NgxInterpolation', () => {
       expect(
         service.interpolate('{{((name) => name)("inner")}}', { name: 'outer' })
       ).toBe('inner');
+    });
+
+    it('should keep this bound to the surrounding context', () => {
+      const context: any = { name: 'outer' };
+      context.self = context;
+      context.context = context;
+
+      expect(
+        service.interpolate('{{ (() => this === self)() }}', context)
+      ).toBe('true');
+      expect(
+        service.interpolate('{{ ((self) => this === self)({}) }}', context)
+      ).toBe('false');
+      expect(
+        service.interpolate('{{ ((self) => this === context)({}) }}', context)
+      ).toBe('true');
     });
   });
 
@@ -1641,6 +1659,262 @@ describe('NgxInterpolation', () => {
       expect(() => service.interpolate('{{ tag`Hi` }}')).toThrowError(
         'Tagged template literals are not supported.'
       );
+    });
+  });
+
+  describe('Angular 22 safe navigation semantics', () => {
+    it('should produce undefined rather than null for a short-circuited chain', () => {
+      let received: any = 'not called';
+      const capture = (value: any) => {
+        received = value;
+        return value === undefined ? 'undefined' : String(value);
+      };
+
+      expect(
+        service.interpolate('{{ capture(obj?.name) }}', { obj: null, capture })
+      ).toBe('undefined');
+      expect(received).toBeUndefined();
+    });
+
+    it('should expose undefined to typeof, equality and nullish coalescing', () => {
+      expect(service.interpolate('{{ typeof obj?.name }}', { obj: null })).toBe(
+        'undefined'
+      );
+      expect(
+        service.interpolate('{{ obj?.name === undefined }}', { obj: null })
+      ).toBe('true');
+      expect(
+        service.interpolate("{{ obj?.name ?? 'fallback' }}", { obj: null })
+      ).toBe('fallback');
+    });
+
+    it('should support the $safeNavigationMigration helper', () => {
+      const context = { obj: null };
+
+      expect(
+        service.interpolate(
+          '{{ $safeNavigationMigration(obj?.name) === null }}',
+          context
+        )
+      ).toBe('true');
+      expect(
+        service.interpolate(
+          "{{ $safeNavigationMigration(obj?.name) ?? 'fallback' }}",
+          context
+        )
+      ).toBe('fallback');
+      expect(
+        service.interpolate(
+          '{{ $safeNavigationMigration(obj?.name) }}',
+          context
+        )
+      ).toBe('');
+    });
+
+    it('should only guard the link that uses ?. and throw later', () => {
+      expect(() =>
+        service.interpolate('{{ obj?.missing.next }}', { obj: {} })
+      ).toThrowError(TypeError);
+      expect(() =>
+        service.interpolate("{{ obj?.['missing'].next }}", { obj: {} })
+      ).toThrowError(TypeError);
+    });
+
+    it('should break the optional chain when the expression is parenthesized', () => {
+      expect(() =>
+        service.interpolate('{{ (obj?.name).length }}', { obj: null })
+      ).toThrowError(TypeError);
+    });
+
+    it('should throw when an optional receiver exists but its method is missing', () => {
+      expect(() => service.interpolate('{{ obj?.missing() }}', { obj: {} }))
+        .toThrowError('_ctx.missing is not a function');
+    });
+
+    it('should evaluate an empty expression as undefined', () => {
+      const visitor = new NgxInterpolationVisitor();
+      const empty = new EmptyExpr(
+        new ParseSpan(0, 0),
+        new AbsoluteSourceSpan(0, 0)
+      );
+
+      expect(visitor.visit(empty)).toBeUndefined();
+    });
+  });
+
+  describe('Angular 22 assignment and update expressions', () => {
+    it('should reject assignments outside an arrow function', () => {
+      let thrown: any;
+
+      try {
+        service.interpolate('{{ count = 1 }}', { count: 0 });
+      } catch (errors) {
+        thrown = errors;
+      }
+
+      expect(Array.isArray(thrown)).toBe(true);
+      expect(thrown[0].msg).toContain('Bindings cannot contain assignments');
+    });
+
+    it('should update a surrounding context property with postfix and prefix operators', () => {
+      const context: any = { count: 1 };
+
+      expect(service.interpolate('{{ (() => count++)() }}', context)).toBe('1');
+      expect(context.count).toBe(2);
+
+      expect(service.interpolate('{{ (() => ++count)() }}', context)).toBe('3');
+      expect(context.count).toBe(3);
+
+      // Postfix returns the original value, prefix returns the new one.
+      expect(service.interpolate('{{ (() => count--)() }}', context)).toBe('3');
+      expect(context.count).toBe(2);
+      expect(service.interpolate('{{ (() => --count)() }}', context)).toBe('1');
+    });
+
+    it('should support every compound assignment operator', () => {
+      const context: any = { count: 10 };
+
+      expect(service.interpolate('{{ (() => count += 5)() }}', context)).toBe(
+        '15'
+      );
+      expect(service.interpolate('{{ (() => count -= 3)() }}', context)).toBe(
+        '12'
+      );
+      expect(service.interpolate('{{ (() => count *= 2)() }}', context)).toBe(
+        '24'
+      );
+      expect(service.interpolate('{{ (() => count /= 4)() }}', context)).toBe(
+        '6'
+      );
+      expect(service.interpolate('{{ (() => count %= 4)() }}', context)).toBe(
+        '2'
+      );
+      expect(service.interpolate('{{ (() => count **= 3)() }}', context)).toBe(
+        '8'
+      );
+    });
+
+    it('should support simple assignment and return the assigned value', () => {
+      const context: any = { count: 0 };
+
+      expect(service.interpolate('{{ (() => count = 42)() }}', context)).toBe(
+        '42'
+      );
+      expect(context.count).toBe(42);
+
+      expect(
+        service.interpolate('{{ (() => missing = "created")() }}', context)
+      ).toBe('created');
+      expect(context.missing).toBe('created');
+    });
+
+    it('should short-circuit logical assignments without evaluating the right side', () => {
+      let calls = 0;
+      const rhs = () => {
+        calls++;
+        return 5;
+      };
+
+      const context: any = { count: 1, rhs };
+
+      expect(service.interpolate('{{ (() => count ||= rhs())() }}', context)).toBe(
+        '1'
+      );
+      expect(calls).toBe(0);
+
+      expect(service.interpolate('{{ (() => count &&= rhs())() }}', context)).toBe(
+        '5'
+      );
+      expect(calls).toBe(1);
+
+      context.count = 0;
+      expect(service.interpolate('{{ (() => count &&= rhs())() }}', context)).toBe(
+        '0'
+      );
+      expect(calls).toBe(1);
+
+      context.count = null;
+      expect(service.interpolate('{{ (() => count ??= rhs())() }}', context)).toBe(
+        '5'
+      );
+      expect(calls).toBe(2);
+      expect(context.count).toBe(5);
+    });
+
+    it('should keep parameter assignments local to the arrow function', () => {
+      const context: any = { value: 1 };
+
+      expect(
+        service.interpolate('{{ ((value) => value = 5)(2) }}', context)
+      ).toBe('5');
+      expect(context.value).toBe(1);
+
+      expect(
+        service.interpolate('{{ ((value) => ++value)(2) }}', context)
+      ).toBe('3');
+      expect(context.value).toBe(1);
+    });
+
+    it('should update object properties and keyed values', () => {
+      const state = { value: 1 };
+
+      expect(
+        service.interpolate('{{ (() => state.value += 2)() }}', { state })
+      ).toBe('3');
+      expect(state.value).toBe(3);
+
+      expect(
+        service.interpolate('{{ (() => state["value"]++)() }}', { state })
+      ).toBe('3');
+      expect(state.value).toBe(4);
+
+      expect(
+        service.interpolate('{{ (() => ++state["value"])() }}', { state })
+      ).toBe('5');
+      expect(state.value).toBe(5);
+    });
+
+    it('should evaluate an assignment receiver and key exactly once', () => {
+      let receiverCalls = 0;
+      let keyCalls = 0;
+      const state = { value: 0 };
+      const context = {
+        getState: () => {
+          receiverCalls++;
+          return state;
+        },
+        getKey: () => {
+          keyCalls++;
+          return 'value';
+        },
+      };
+
+      expect(
+        service.interpolate('{{ (() => getState()[getKey()] = 7)() }}', context)
+      ).toBe('7');
+      expect(receiverCalls).toBe(1);
+      expect(keyCalls).toBe(1);
+      expect(state.value).toBe(7);
+    });
+
+    it('should coerce strings during an update, like JavaScript', () => {
+      const context: any = { text: '1' };
+
+      expect(service.interpolate('{{ (() => text++)() }}', context)).toBe('1');
+      expect(typeof context.text).toBe('number');
+      expect(context.text).toBe(2);
+      expect(
+        service.interpolate('{{ typeof (() => text++)() }}', context)
+      ).toBe('number');
+    });
+
+    it('should support assignments through this', () => {
+      const context: any = { count: 1 };
+
+      expect(
+        service.interpolate('{{ (() => this.count++)() }}', context)
+      ).toBe('1');
+      expect(context.count).toBe(2);
     });
   });
 

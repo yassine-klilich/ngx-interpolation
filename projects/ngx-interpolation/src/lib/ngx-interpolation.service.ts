@@ -17,8 +17,8 @@ import { NgxInterpolationVisitor } from './ngx-interpolation.visitor';
 /**
  * Delimiters used to mark interpolated expressions.
  *
- * Angular 21 no longer exposes an interpolation config on its expression
- * parser, so ngx-interpolation handles custom delimiters itself.
+ * Angular no longer exposes an interpolation config on its expression parser,
+ * so ngx-interpolation handles custom delimiters itself.
  */
 export interface NgxInterpolationConfig {
   start: string;
@@ -273,6 +273,7 @@ export class NgxInterpolation {
     const strings: Array<string> = interpolation.strings;
     const expressions: Array<AST> = interpolation.expressions;
     const parts: Array<any> = new Array();
+    const visitor = new NgxInterpolationVisitor();
 
     for (let i = 0; i < strings.length; i++) {
       const str = strings[i];
@@ -283,7 +284,7 @@ export class NgxInterpolation {
 
       const expression = expressions[i];
       if (expression) {
-        parts.push(expression.visit(new NgxInterpolationVisitor(), context));
+        parts.push(visitor.visit(expression, context));
       }
     }
 

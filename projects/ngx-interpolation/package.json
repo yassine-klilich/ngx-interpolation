@@ -1,23 +1,26 @@
 {
   "name": "ngx-interpolation",
-  "version": "5.0.0",
+  "version": "6.0.0",
   "license": "MIT",
+  "exports": {
+    ".": "./src/public-api.ts"
+  },
   "peerDependencies": {
-    "@angular/core": "^21.2.0",
-    "@angular/compiler": "^21.2.0"
+    "@angular/core": "^22.3.0",
+    "@angular/compiler": "^22.3.0"
   },
   "dependencies": {
     "tslib": "^2.3.0"
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/yassine-klilich/ngx-interpolation"
+    "url": "git+https://github.com/yassine-klilich/ngx-interpolation.git"
   },
   "homepage": "https://github.com/yassine-klilich/ngx-interpolation#readme",
   "readme": "https://github.com/yassine-klilich/ngx-interpolation#readme",
   "keywords": [
     "angular",
-    "angular 21",
+    "angular 22",
     "library",
     "string",
     "interpolation",
