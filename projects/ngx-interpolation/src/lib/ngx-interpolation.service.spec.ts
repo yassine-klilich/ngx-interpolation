@@ -550,9 +550,7 @@ describe('NgxInterpolation', () => {
 		];
 
 		for (const [expression, expected] of cases) {
-			expect(service.interpolate(expression))
-				.withContext(expression)
-				.toBe(expected);
+			expect(service.interpolate(expression), expression).toBe(expected);
 		}
 	});
 
@@ -670,8 +668,9 @@ describe('NgxInterpolation', () => {
 		}
 
 		if (!Array.isArray(thrown)) {
-			fail('Expected interpolate() to throw an array of parser errors.');
-			return;
+			throw new Error(
+				'Expected interpolate() to throw an array of parser errors.'
+			);
 		}
 
 		expect(thrown.length).toBeGreaterThan(0);
@@ -688,8 +687,9 @@ describe('NgxInterpolation', () => {
 		}
 
 		if (!Array.isArray(thrown)) {
-			fail('Expected interpolate() to throw an array of parser errors.');
-			return;
+			throw new Error(
+				'Expected interpolate() to throw an array of parser errors.'
+			);
 		}
 
 		expect(thrown.length).toBeGreaterThan(0);
