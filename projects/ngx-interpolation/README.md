@@ -1,6 +1,6 @@
 # Ngx-Interpolation
 
-[![Generic badge](https://img.shields.io/badge/npm%20package-v6.0.0-3FB911.svg)](https://www.npmjs.com/package/ngx-interpolation)
+[![Generic badge](https://img.shields.io/badge/npm%20package-v6.0.1-3FB911.svg)](https://www.npmjs.com/package/ngx-interpolation)
 
 Ngx-Interpolation is an Angular lightweight library to interpret string interpolation expressions.
 
@@ -11,6 +11,9 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
 - [Angular versions](#versions)
 - [Supported Interpolation Expressions](#support)
 - [Behavior notes](#behavior-notes)
+- [Security](#security)
+  - [Use a limited context](#limited-context)
+  - [Callable methods and functions](#callable-methods)
 - [Installation](#installation)
 - [How to use](#how-to-use)
   - [Import NgxInterpolation class](#import)
@@ -52,7 +55,7 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
 | [v3.0.1](https://www.npmjs.com/package/ngx-interpolation/v/3.0.1) | v19.x           |
 | [v4.0.0](https://www.npmjs.com/package/ngx-interpolation/v/4.0.0) | v20.x           |
 | [v5.0.0](https://www.npmjs.com/package/ngx-interpolation/v/5.0.0) | v21.2.x+        |
-| v6.0.0                                                            | v22.3.x+        |
+| v6.0.1                                                            | v22.3.x+        |
 
 # [Supported Interpolation Expressions](#support)
 
@@ -102,6 +105,83 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
 - Assignments and `++`/`--` are accepted inside arrow function bodies, matching Angular 22. Elsewhere the Angular parser rejects them.
 - Spread elements expand arrays, objects and call arguments.
 - Pipes and template literals are unsupported (see the notes above).
+
+# [Security](#security)
+
+Expression strings are code and must be trusted. Trusted means authored or reviewed by your application, not merely syntactically valid.
+
+`ngx-interpolation` uses Angular's expression parser to build an AST, then evaluates that AST against the context you supply. Angular's parser is not a sandbox, and this library does not add one: there is no expression allowlist or isolated evaluation context. Supported expressions can read properties, call functions and methods, and access inherited members. Calls execute against the supplied context, and assignments inside arrow functions can modify it.
+
+Do not evaluate expression strings controlled by untrusted users, including strings assembled from untrusted input. A user who controls the expression string can invoke functions reachable from the context. Unsupported constructs such as pipes and template literals are rejected because they are not implemented, not as a security boundary.
+
+The caller is responsible for ensuring that the expression string and context are trusted and appropriate for the application.
+
+```typescript
+const interpolation: NgxInterpolation = new NgxInterpolation();
+
+// Trusted: the expression is fixed in application code.
+interpolation.interpolate('Hello {{ user.name }}', { user });
+
+// Untrusted: an end user controls the expression string.
+const expression = request.body.expression; // e.g. "{{ deleteAccount() }}"
+interpolation.interpolate(expression, { deleteAccount });
+```
+
+Pass untrusted values through the context instead of using them as expressions:
+
+```typescript
+const name = request.body.name; // untrusted value, not an expression
+interpolation.interpolate('Hello {{ name }}', { name });
+```
+
+## [Use a limited context](#limited-context)
+
+The second argument to `interpolate()` accepts any object. Prefer a dedicated object that contains only the values and operations the expression needs:
+
+```typescript
+// Discouraged: exposes the entire component instance.
+interpolation.interpolate(expression, this);
+
+// Recommended: expose only what the expression needs.
+interpolation.interpolate(expression, {
+  user: this.user,
+  company: this.company,
+});
+```
+
+Passing `this` exposes the component's runtime properties and methods, including injected services stored on the instance and references to other objects. TypeScript `private` and `protected` members are not runtime access controls, so they are reachable too. This is especially risky when an expression can be written or influenced by an external user.
+
+An explicit context limits the expression's reach and makes its dependencies visible. It also avoids coupling expression strings to internal component members, so those members can change without unexpectedly changing what an expression can access.
+
+A plain object is only as safe as its contents: any method or reference to a sensitive object included in it remains reachable and callable. Treat the context as an allowlist of the data and operations the expression is permitted to use. This is the principle of least privilege applied to expression evaluation.
+
+## [Callable methods and functions](#callable-methods)
+
+When an expression uses call syntax, the evaluator invokes the resolved function. This includes root functions, methods on nested objects, keyed members, and functions returned by another call:
+
+```typescript
+interpolation.interpolate('{{ format(user) }}', context);
+interpolation.interpolate('{{ user.getDisplayName() }}', context);
+interpolation.interpolate("{{ user['getDisplayName']() }}", context);
+interpolation.interpolate('{{ createFormatter()("John") }}', context);
+```
+
+Methods invoked through an object receive that object as `this`; root functions receive the context. A non-function callee throws a `TypeError`; a safe call skips a nullish callee instead. Inherited methods are callable too, so arrays, strings, class instances, and other objects expose their prototype methods. Property reads also execute getters, even without parentheses.
+
+The evaluator does not filter callable members, so any reachable function can be invoked. Prototype methods mean a limited context can expose more callable behavior than its own properties suggest.
+
+```typescript
+const context = {
+  account: {
+    close: () => 'account closed',
+  },
+};
+
+// The exposed method is part of the expression API.
+interpolation.interpolate('{{ account.close() }}', context); // account closed
+```
+
+Expose only the methods and functions the expression is intended to use. Avoid service objects, mutating domain objects, and broad helper objects; if an expression only needs values, prefer a context without callable members.
 
 # [Installation](#installation)
 
