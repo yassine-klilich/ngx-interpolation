@@ -12,6 +12,7 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
 - [Supported Interpolation Expressions](#support)
 - [Behavior notes](#behavior-notes)
 - [Security](#security)
+  - [Use a limited context](#limited-context)
 - [Installation](#installation)
 - [How to use](#how-to-use)
   - [Import NgxInterpolation class](#import)
@@ -131,6 +132,27 @@ Pass untrusted values through the context instead of using them as expressions:
 const name = request.body.name; // untrusted value, not an expression
 interpolation.interpolate('Hello {{ name }}', { name });
 ```
+
+## [Use a limited context](#limited-context)
+
+The second argument to `interpolate()` accepts any object. Prefer a dedicated object that contains only the values and operations the expression needs:
+
+```typescript
+// Discouraged: exposes the entire component instance.
+interpolation.interpolate(expression, this);
+
+// Recommended: expose only what the expression needs.
+interpolation.interpolate(expression, {
+  user: this.user,
+  company: this.company,
+});
+```
+
+Passing `this` exposes every runtime property and method of the component, including injected services and references to other objects. TypeScript `private` and `protected` members are not runtime access controls, so they are reachable too. This is especially risky when an expression can be written or influenced by an external user.
+
+An explicit context limits the expression's reach and makes its dependencies visible. It also avoids coupling expression strings to internal component members, so those members can change without unexpectedly changing what an expression can access.
+
+A plain object is not automatically safe: any method or reference to a sensitive object included in it remains reachable and callable. Treat the context as an allowlist of the data and operations the expression is permitted to use. This is the principle of least privilege applied to expression evaluation.
 
 # [Installation](#installation)
 
