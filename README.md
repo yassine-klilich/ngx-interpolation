@@ -110,9 +110,9 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
 
 Expression strings are code and must be trusted. Trusted means authored or reviewed by your application, not merely syntactically valid.
 
-`ngx-interpolation` uses Angular's expression parser to build an AST, then evaluates that AST against the context you supply. Angular's parser is not a sandbox, and this library does not add one: there is no expression allowlist or isolated evaluation context. Supported expressions can read properties, call methods and functions, and access inherited properties. When an expression calls a function, the evaluator invokes it with the supplied arguments and the resolved `this` receiver. Assignments inside arrow functions can also modify the supplied context.
+`ngx-interpolation` uses Angular's expression parser to build an AST, then evaluates that AST against the context you supply. Angular's parser is not a sandbox, and this library does not add one: there is no expression allowlist or isolated evaluation context. Supported expressions can read properties, call functions and methods, and access inherited members. Calls execute against the supplied context, and assignments inside arrow functions can modify it.
 
-Do not evaluate expression strings controlled by untrusted users, including strings assembled from untrusted input. A user who controls the expression string can invoke functions reachable from the context, including functions inherited through its prototype chain. Unsupported constructs such as pipes and template literals are rejected for compatibility, not as a security boundary.
+Do not evaluate expression strings controlled by untrusted users, including strings assembled from untrusted input. A user who controls the expression string can invoke functions reachable from the context. Unsupported constructs such as pipes and template literals are rejected because they are not implemented, not as a security boundary.
 
 The caller is responsible for ensuring that the expression string and context are trusted and appropriate for the application.
 
@@ -149,15 +149,15 @@ interpolation.interpolate(expression, {
 });
 ```
 
-Passing `this` exposes every runtime property and method of the component, including injected services and references to other objects. TypeScript `private` and `protected` members are not runtime access controls, so they are reachable too. This is especially risky when an expression can be written or influenced by an external user.
+Passing `this` exposes the component's runtime properties and methods, including injected services stored on the instance and references to other objects. TypeScript `private` and `protected` members are not runtime access controls, so they are reachable too. This is especially risky when an expression can be written or influenced by an external user.
 
 An explicit context limits the expression's reach and makes its dependencies visible. It also avoids coupling expression strings to internal component members, so those members can change without unexpectedly changing what an expression can access.
 
-A plain object is not automatically safe: any method or reference to a sensitive object included in it remains reachable and callable. Treat the context as an allowlist of the data and operations the expression is permitted to use. This is the principle of least privilege applied to expression evaluation.
+A plain object is only as safe as its contents: any method or reference to a sensitive object included in it remains reachable and callable. Treat the context as an allowlist of the data and operations the expression is permitted to use. This is the principle of least privilege applied to expression evaluation.
 
 ## [Callable methods and functions](#callable-methods)
 
-If an expression resolves to a function, the evaluator invokes it. This includes root functions, methods on nested objects, keyed members, and functions returned by another call:
+When an expression uses call syntax, the evaluator invokes the resolved function. This includes root functions, methods on nested objects, keyed members, and functions returned by another call:
 
 ```typescript
 interpolation.interpolate('{{ format(user) }}', context);
@@ -166,19 +166,19 @@ interpolation.interpolate("{{ user['getDisplayName']() }}", context);
 interpolation.interpolate('{{ createFormatter()("John") }}', context);
 ```
 
-Methods invoked through an object receive that object as `this`; root functions receive the context. Calls must resolve to a function; otherwise the evaluator throws a `TypeError` (safe calls short-circuit nullish values). Inherited methods are callable too, so arrays, strings, class instances, and other objects expose their prototype methods. Property reads also execute getters, even without parentheses.
+Methods invoked through an object receive that object as `this`; root functions receive the context. A non-function callee throws a `TypeError`; a safe call skips a nullish callee instead. Inherited methods are callable too, so arrays, strings, class instances, and other objects expose their prototype methods. Property reads also execute getters, even without parentheses.
 
-The evaluator does not filter which reachable members are callable. If a function or method is reachable, the expression author can call it. Limiting the context does not guarantee safety on its own: if the selected values contain sensitive objects or callable methods, those operations remain reachable.
+The evaluator does not filter callable members, so any reachable function can be invoked. Prototype methods mean a limited context can expose more callable behavior than its own properties suggest.
 
 ```typescript
 const context = {
   account: {
-    close: () => accountService.close(),
+    close: () => 'account closed',
   },
 };
 
 // The exposed method is part of the expression API.
-interpolation.interpolate('{{ account.close() }}', context);
+interpolation.interpolate('{{ account.close() }}', context); // account closed
 ```
 
 Expose only the methods and functions the expression is intended to use. Avoid service objects, mutating domain objects, and broad helper objects; if an expression only needs values, prefer a context without callable members.
