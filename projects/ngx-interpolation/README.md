@@ -1,6 +1,6 @@
 # Ngx-Interpolation
 
-[![Generic badge](https://img.shields.io/badge/npm%20package-v6.0.0-3FB911.svg)](https://www.npmjs.com/package/ngx-interpolation)
+[![Generic badge](https://img.shields.io/badge/npm%20package-v6.0.1-3FB911.svg)](https://www.npmjs.com/package/ngx-interpolation)
 
 Ngx-Interpolation is an Angular lightweight library to interpret string interpolation expressions.
 
@@ -55,7 +55,7 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
 | [v3.0.1](https://www.npmjs.com/package/ngx-interpolation/v/3.0.1) | v19.x           |
 | [v4.0.0](https://www.npmjs.com/package/ngx-interpolation/v/4.0.0) | v20.x           |
 | [v5.0.0](https://www.npmjs.com/package/ngx-interpolation/v/5.0.0) | v21.2.x+        |
-| v6.0.0                                                            | v22.3.x+        |
+| v6.0.1                                                            | v22.3.x+        |
 
 # [Supported Interpolation Expressions](#support)
 
