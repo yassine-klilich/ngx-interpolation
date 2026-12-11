@@ -13,6 +13,7 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
 - [Behavior notes](#behavior-notes)
 - [Security](#security)
   - [Use a limited context](#limited-context)
+  - [Callable methods and functions](#callable-methods)
 - [Installation](#installation)
 - [How to use](#how-to-use)
   - [Import NgxInterpolation class](#import)
@@ -153,6 +154,34 @@ Passing `this` exposes every runtime property and method of the component, inclu
 An explicit context limits the expression's reach and makes its dependencies visible. It also avoids coupling expression strings to internal component members, so those members can change without unexpectedly changing what an expression can access.
 
 A plain object is not automatically safe: any method or reference to a sensitive object included in it remains reachable and callable. Treat the context as an allowlist of the data and operations the expression is permitted to use. This is the principle of least privilege applied to expression evaluation.
+
+## [Callable methods and functions](#callable-methods)
+
+If an expression resolves to a function, the evaluator invokes it. This includes root functions, methods on nested objects, keyed members, and functions returned by another call:
+
+```typescript
+interpolation.interpolate('{{ format(user) }}', context);
+interpolation.interpolate('{{ user.getDisplayName() }}', context);
+interpolation.interpolate("{{ user['getDisplayName']() }}", context);
+interpolation.interpolate('{{ createFormatter()("John") }}', context);
+```
+
+Methods invoked through an object receive that object as `this`; root functions receive the context. Calls must resolve to a function; otherwise the evaluator throws a `TypeError` (safe calls short-circuit nullish values). Inherited methods are callable too, so arrays, strings, class instances, and other objects expose their prototype methods. Property reads also execute getters, even without parentheses.
+
+The evaluator does not filter which reachable members are callable. If a function or method is reachable, the expression author can call it. Limiting the context does not guarantee safety on its own: if the selected values contain sensitive objects or callable methods, those operations remain reachable.
+
+```typescript
+const context = {
+  account: {
+    close: () => accountService.close(),
+  },
+};
+
+// The exposed method is part of the expression API.
+interpolation.interpolate('{{ account.close() }}', context);
+```
+
+Expose only the methods and functions the expression is intended to use. Avoid service objects, mutating domain objects, and broad helper objects; if an expression only needs values, prefer a context without callable members.
 
 # [Installation](#installation)
 
