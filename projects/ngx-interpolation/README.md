@@ -11,6 +11,7 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
 - [Angular versions](#versions)
 - [Supported Interpolation Expressions](#support)
 - [Behavior notes](#behavior-notes)
+- [Security](#security)
 - [Installation](#installation)
 - [How to use](#how-to-use)
   - [Import NgxInterpolation class](#import)
@@ -102,6 +103,34 @@ Ngx-Interpolation uses Angular string interpolation parser to parse your express
 - Assignments and `++`/`--` are accepted inside arrow function bodies, matching Angular 22. Elsewhere the Angular parser rejects them.
 - Spread elements expand arrays, objects and call arguments.
 - Pipes and template literals are unsupported (see the notes above).
+
+# [Security](#security)
+
+Expression strings are code and must be trusted. Trusted means authored or reviewed by your application, not merely syntactically valid.
+
+`ngx-interpolation` uses Angular's expression parser to build an AST, then evaluates that AST against the context you supply. Angular's parser is not a sandbox, and this library does not add one: there is no expression allowlist or isolated evaluation context. Supported expressions can read properties, call methods and functions, and access inherited properties. When an expression calls a function, the evaluator invokes it with the supplied arguments and the resolved `this` receiver. Assignments inside arrow functions can also modify the supplied context.
+
+Do not evaluate expression strings controlled by untrusted users, including strings assembled from untrusted input. A user who controls the expression string can invoke functions reachable from the context, including functions inherited through its prototype chain. Unsupported constructs such as pipes and template literals are rejected for compatibility, not as a security boundary.
+
+The caller is responsible for ensuring that the expression string and context are trusted and appropriate for the application.
+
+```typescript
+const interpolation: NgxInterpolation = new NgxInterpolation();
+
+// Trusted: the expression is fixed in application code.
+interpolation.interpolate('Hello {{ user.name }}', { user });
+
+// Untrusted: an end user controls the expression string.
+const expression = request.body.expression; // e.g. "{{ deleteAccount() }}"
+interpolation.interpolate(expression, { deleteAccount });
+```
+
+Pass untrusted values through the context instead of using them as expressions:
+
+```typescript
+const name = request.body.name; // untrusted value, not an expression
+interpolation.interpolate('Hello {{ name }}', { name });
+```
 
 # [Installation](#installation)
 
